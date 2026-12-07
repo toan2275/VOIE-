@@ -23,5 +23,5 @@ public interface AuthService {
 
     MyPermissionsResponse getMyPermissions();
 
-    void logout();
+    void logout(String rawAccessToken);
 }

@@ -109,9 +109,13 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    @Operation(summary = "Logout current user and evict RBAC permission cache")
-    public ResponseEntity<BaseResponse<String>> logout() {
-        authService.logout();
+    @Operation(summary = "Logout current user, revoke access token and evict RBAC permission cache")
+    public ResponseEntity<BaseResponse<String>> logout(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        String rawToken = (authHeader != null && authHeader.startsWith("Bearer "))
+                ? authHeader.substring(7).trim()
+                : null;
+        authService.logout(rawToken);
         return ResponseEntity.ok(BaseResponse.success("Đăng xuất thành công"));
     }
 

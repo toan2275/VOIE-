@@ -28,6 +28,7 @@ import com.example.voie.security.JwtProvider;
 import com.example.voie.security.SecurityUtils;
 import com.example.voie.service.AuthService;
 import com.example.voie.service.PermissionCacheService;
+import com.example.voie.service.RedisService;
 import com.example.voie.utils.PermissionCodeUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +40,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @Slf4j
@@ -54,6 +56,7 @@ public class AuthServiceImpl implements AuthService {
     private final AuthMapper authMapper;
     private final UserProfileMapper userProfileMapper;
     private final PermissionCacheService permissionCacheService;
+    private final RedisService redisService;
 
     @Override
     @Transactional(readOnly = true)
@@ -216,11 +219,18 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public void logout() {
+    public void logout(String rawAccessToken) {
         String accountId = SecurityUtils.getCurrentAccountId();
         String username = SecurityUtils.getCurrentUsername();
         if (accountId != null && !accountId.isBlank()) {
             permissionCacheService.evictPermissions(accountId);
+        }
+        if (rawAccessToken != null && !rawAccessToken.isBlank() && jwtProvider.validateToken(rawAccessToken)) {
+            long ttlSeconds = jwtProvider.getRemainingTtlSeconds(rawAccessToken);
+            if (ttlSeconds > 0) {
+                String blacklistKey = "jwt:blacklist:" + jwtProvider.getTokenFingerprint(rawAccessToken);
+                redisService.saveWithTTL(blacklistKey, Boolean.TRUE, ttlSeconds, TimeUnit.SECONDS);
+            }
         }
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
         log.info("User logged out cleanly: {}", username != null ? username : "anonymous");

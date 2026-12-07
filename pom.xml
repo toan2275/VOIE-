@@ -178,7 +178,7 @@
                 <groupId>org.flywaydb</groupId>
                 <artifactId>flyway-maven-plugin</artifactId>
                 <configuration>
-                    <url>jdbc:mysql://localhost:3306/voie_db</url>
+                    <url>jdbc:mysql://localhost:3307/voie_db</url>
                     <user>voie_user</user>
                     <password>voie_password</password>
                     <locations>

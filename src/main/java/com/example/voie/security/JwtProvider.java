@@ -11,10 +11,14 @@ import org.springframework.stereotype.Service;
 import com.example.voie.entity.Account;
 
 import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -75,6 +79,26 @@ public class JwtProvider {
     public String getExpirationRefreshToken(String token) {
         Claims claims = getClaimsFromToken(token);
         return String.valueOf(claims.getExpiration().getTime());
+    }
+
+    public long getRemainingTtlSeconds(String token) {
+        try {
+            Claims claims = getClaimsFromToken(token);
+            long diffMillis = claims.getExpiration().getTime() - System.currentTimeMillis();
+            return diffMillis > 0 ? Math.max(1L, diffMillis / 1000L) : 0L;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    public String getTokenFingerprint(String token) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(token.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
     }
 
     private String buildToken(Map<String, Object> claims, String username, Duration expiration) {

@@ -6,6 +6,7 @@ import com.example.voie.security.JwtAuthFilter;
 import com.example.voie.security.JwtAuthenticationEntryPoint;
 import com.example.voie.security.JwtProvider;
 import com.example.voie.security.RateLimitFilter;
+import com.example.voie.service.RedisService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -44,6 +45,7 @@ public class SecurityConfig {
     private final JwtProvider jwtProvider;
     private final CustomUserDetailsService customUserDetailsService;
     private final RateLimitFilter rateLimitFilter;
+    private final RedisService redisService;
 
     @Value("${app.cors.allowed-origins:http://localhost:4200,http://localhost:3000,http://localhost:5173,http://localhost:8080}")
     private String allowedOrigins;
@@ -69,7 +71,7 @@ public class SecurityConfig {
 
     @Bean
     public JwtAuthFilter jwtAuthFilter() {
-        return new JwtAuthFilter(jwtProvider, customUserDetailsService);
+        return new JwtAuthFilter(jwtProvider, customUserDetailsService, redisService);
     }
 
     @Bean

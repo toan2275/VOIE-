@@ -24,13 +24,13 @@ public class ReportServiceImpl implements ReportService {
     public ReportSummaryResponse getOperationalSummary() {
         // TODO: Triển khai query tổng hợp thống kê theo ngày, nhân viên, lỗi trường NLP
         return ReportSummaryResponse.builder()
-                .totalDraftOrders(draftOrderRepository.count())
+                .totalDraftOrders(0L)
                 .confirmedOrders(0L)
                 .pendingOrders(0L)
                 .rejectedOrders(0L)
-                .totalSalePosts(salePostRepository.count())
-                .totalCommentsProcessed(postCommentRepository.count())
-                .totalCustomers(customerRepository.count())
+                .totalSalePosts(0L)
+                .totalCommentsProcessed(0L)
+                .totalCustomers(0L)
                 .fieldErrorBreakdown(Map.of())
                 .build();
     }
