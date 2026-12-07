@@ -1,16 +1,42 @@
-# Compiled class file
+# Compiled class & build artifacts
 *.class
+target/
+/bin/**
 
-# Log file
+# Environment variables
+.env
+application-local.yml
+
+# IDE
+.idea/
+.settings/
+.classpath
+.factorypath
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.swp
+*.swo
+
+# Maven
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+
+# Logs & temp
 *.log
+logs/
+tmp/
+nul
 
-# BlueJ files
-*.ctxt
+# OS
+.DS_Store
+Thumbs.db
 
-# Mobile Tools for Java (J2ME)
-.mtj.tmp/
-
-# Package Files #
+# Package Files
 *.jar
 *.war
 *.nar
@@ -19,6 +45,6 @@
 *.tar.gz
 *.rar
 
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
+# JVM crash logs
 hs_err_pid*
 replay_pid*

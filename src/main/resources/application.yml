@@ -1,0 +1,153 @@
+spring:
+  application:
+    name: ${SPRING_APPLICATION_NAME:voie}
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+
+  # DataSource Configuration
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:voie_db}?useSSL=false&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    username: ${MYSQL_USER:voie_user}
+    password: ${MYSQL_PASSWORD:voie_password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: VoieHikariPool
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+
+  # JPA Configuration
+  jpa:
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:validate}
+    open-in-view: false
+    show-sql: ${JPA_SHOW_SQL:false}
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        format_sql: true
+        use_sql_comments: true
+
+  # Flyway Configuration
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    baseline-on-migrate: true
+    validate-on-migrate: true
+    locations: classpath:db/migration
+
+  # Redis Configuration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:redis123}
+      timeout: 60000
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+          max-wait: -1ms
+
+  # Session Configuration with Redis
+  session:
+    store-type: redis
+    timeout: 1800s
+    redis:
+      flush-mode: on_save
+      namespace: spring:session
+
+  # Cache Configuration
+  cache:
+    type: redis
+
+  # Jackson Configuration
+  jackson:
+    time-zone: Asia/Ho_Chi_Minh
+    property-naming-strategy: SNAKE_CASE
+
+# Server Configuration
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    context-path: /
+    session:
+      timeout: 30m
+
+# Actuator Configuration
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+
+# OpenAPI Configuration
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+
+# Logging Configuration
+logging:
+  level:
+    root: INFO
+    org.springframework.web: INFO
+    org.springframework.security: INFO
+    org.hibernate.SQL: INFO
+    com.example.voie: DEBUG
+
+# Custom Application Properties (aligned with WH-BE conventions)
+app:
+  jwt:
+    secret: ${JWT_SECRET:dGhpcy1pcy1hLXZvaWUtZGV2LXNlY3JldC1rZXktbXVzdC1iZS1hdC1sZWFzdC02NC1ieXRlcy1sb25nLTIwMjY=}
+    access-token-expiration: ${JWT_ACCESS_EXPIRATION:3600s}
+    refresh-token-expiration: ${JWT_REFRESH_EXPIRATION:86400s}
+    issuer: ${JWT_ISSUER:voie-api}
+
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:3000,http://localhost:5173,http://localhost:8080}
+    allowed-methods: ${CORS_ALLOWED_METHODS:GET,POST,PUT,PATCH,DELETE,OPTIONS}
+    allowed-headers: ${CORS_ALLOWED_HEADERS:*}
+    max-age: 3600
+
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    default:
+      limit: 100
+      duration: 60
+    endpoints:
+      login:
+        limit: 5
+        duration: 300
+      register:
+        limit: 10
+        duration: 3600
+      refresh-token:
+        limit: 10
+        duration: 60
+
+  gemini:
+    api-key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-2.5-flash}
+    base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com/v1beta/models/}
+    timeout-ms: ${GEMINI_TIMEOUT_MS:15000}
+
+  openai:
+    api-key: ${OPENAI_API_KEY:}
+    model: ${OPENAI_MODEL:gpt-4o-mini}
+    base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+    timeout-ms: ${OPENAI_TIMEOUT_MS:15000}
+
+  facebook:
+    verify-token: ${FACEBOOK_VERIFY_TOKEN:}
+    app-secret: ${FACEBOOK_APP_SECRET:}
+    page-id: ${FACEBOOK_PAGE_ID:}
+    page-access-token: ${FACEBOOK_PAGE_ACCESS_TOKEN:}
+    graph-api-url: ${FACEBOOK_GRAPH_API_URL:https://graph.facebook.com/v21.0}
+    timeout-ms: ${FACEBOOK_TIMEOUT_MS:10000}
+    auto-create-unknown-post: ${FACEBOOK_AUTO_CREATE_UNKNOWN_POST:false}

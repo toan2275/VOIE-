@@ -1,0 +1,196 @@
+{
+  "categories": [
+    {
+      "category_id": "CAT-AT",
+      "category_name": "Áo thun",
+      "aliases": [
+        "áo thun",
+        "áo phông",
+        "thun",
+        "phông",
+        "t-shirt",
+        "tshirt"
+      ]
+    },
+    {
+      "category_id": "CAT-SM",
+      "category_name": "Áo sơ mi",
+      "aliases": [
+        "áo sơ mi",
+        "sơ mi",
+        "somi"
+      ]
+    },
+    {
+      "category_id": "CAT-PL",
+      "category_name": "Áo polo",
+      "aliases": [
+        "áo polo",
+        "polo",
+        "áo có cổ polo"
+      ]
+    },
+    {
+      "category_id": "CAT-HD",
+      "category_name": "Áo hoodie",
+      "aliases": [
+        "áo hoodie",
+        "hoodie",
+        "hoddie"
+      ]
+    },
+    {
+      "category_id": "CAT-AK",
+      "category_name": "Áo khoác",
+      "aliases": [
+        "áo khoác",
+        "khoác",
+        "jacket"
+      ]
+    },
+    {
+      "category_id": "CAT-SW",
+      "category_name": "Áo len / Sweater",
+      "aliases": [
+        "áo len",
+        "áo sweater",
+        "sweater",
+        "cardigan",
+        "áo cardigan"
+      ]
+    },
+    {
+      "category_id": "CAT-BL",
+      "category_name": "Áo ba lỗ",
+      "aliases": [
+        "áo ba lỗ",
+        "ba lỗ",
+        "tank top",
+        "tanktop",
+        "áo sát nách"
+      ]
+    }
+  ],
+  "products": [
+    {
+      "sku": "AT-01",
+      "category_id": "CAT-AT",
+      "name": "Áo thun cổ tròn basic",
+      "aliases": ["áo thun cổ tròn basic", "áo thun cổ tròn", "thun cổ tròn", "áo phông cổ tròn"]
+    },
+    {
+      "sku": "AT-02",
+      "category_id": "CAT-AT",
+      "name": "Áo thun form rộng unisex",
+      "aliases": ["áo thun form rộng unisex", "áo thun form rộng", "thun form rộng", "áo thun oversize", "phông form rộng"]
+    },
+    {
+      "sku": "AT-03",
+      "category_id": "CAT-AT",
+      "name": "Áo thun tay lỡ graphic",
+      "aliases": ["áo thun tay lỡ graphic", "áo thun tay lỡ", "thun tay lỡ", "áo phông tay lỡ"]
+    },
+    {
+      "sku": "AT-04",
+      "category_id": "CAT-AT",
+      "name": "Áo thun cổ tim",
+      "aliases": ["áo thun cổ tim", "thun cổ tim", "áo phông cổ tim"]
+    },
+    {
+      "sku": "SM-01",
+      "category_id": "CAT-SM",
+      "name": "Áo sơ mi tay dài công sở",
+      "aliases": ["áo sơ mi tay dài công sở", "áo sơ mi tay dài", "sơ mi tay dài", "sơ mi dài tay"]
+    },
+    {
+      "sku": "SM-02",
+      "category_id": "CAT-SM",
+      "name": "Áo sơ mi tay ngắn oxford",
+      "aliases": ["áo sơ mi tay ngắn oxford", "áo sơ mi tay ngắn", "sơ mi tay ngắn", "sơ mi cộc tay", "sơ mi oxford"]
+    },
+    {
+      "sku": "SM-03",
+      "category_id": "CAT-SM",
+      "name": "Áo sơ mi đũi cổ tàu",
+      "aliases": ["áo sơ mi đũi cổ tàu", "sơ mi đũi cổ tàu", "áo sơ mi cổ tàu", "sơ mi đũi"]
+    },
+    {
+      "sku": "PL-01",
+      "category_id": "CAT-PL",
+      "name": "Áo polo cá sấu basic",
+      "aliases": ["áo polo cá sấu basic", "áo polo cá sấu", "polo cá sấu", "áo polo basic"]
+    },
+    {
+      "sku": "PL-02",
+      "category_id": "CAT-PL",
+      "name": "Áo polo phối cổ dệt",
+      "aliases": ["áo polo phối cổ dệt", "áo polo cổ dệt", "polo cổ dệt", "polo phối cổ"]
+    },
+    {
+      "sku": "PL-03",
+      "category_id": "CAT-PL",
+      "name": "Áo polo thể thao",
+      "aliases": ["áo polo thể thao", "polo thể thao"]
+    },
+    {
+      "sku": "HD-01",
+      "category_id": "CAT-HD",
+      "name": "Áo hoodie nỉ bông có mũ",
+      "aliases": ["áo hoodie nỉ bông có mũ", "áo hoodie nỉ bông", "hoodie nỉ bông", "hoodie có mũ"]
+    },
+    {
+      "sku": "HD-02",
+      "category_id": "CAT-HD",
+      "name": "Áo hoodie zip khóa kéo",
+      "aliases": ["áo hoodie zip khóa kéo", "áo hoodie zip", "hoodie zip", "hoodie khóa kéo"]
+    },
+    {
+      "sku": "AK-01",
+      "category_id": "CAT-AK",
+      "name": "Áo khoác dù gió 2 lớp",
+      "aliases": ["áo khoác dù gió 2 lớp", "áo khoác dù", "áo khoác gió", "khoác gió 2 lớp"]
+    },
+    {
+      "sku": "AK-02",
+      "category_id": "CAT-AK",
+      "name": "Áo khoác bomber kaki",
+      "aliases": ["áo khoác bomber kaki", "áo khoác bomber", "áo bomber", "bomber kaki"]
+    },
+    {
+      "sku": "AK-03",
+      "category_id": "CAT-AK",
+      "name": "Áo khoác denim",
+      "aliases": ["áo khoác denim", "áo khoác jean", "khoác jean", "khoác bò"]
+    },
+    {
+      "sku": "SW-01",
+      "category_id": "CAT-SW",
+      "name": "Áo sweater nỉ chui đầu",
+      "aliases": ["áo sweater nỉ chui đầu", "áo sweater nỉ", "sweater nỉ", "áo nỉ chui đầu"]
+    },
+    {
+      "sku": "SW-02",
+      "category_id": "CAT-SW",
+      "name": "Áo len cổ lọ",
+      "aliases": ["áo len cổ lọ", "len cổ lọ"]
+    },
+    {
+      "sku": "SW-03",
+      "category_id": "CAT-SW",
+      "name": "Áo cardigan len mỏng",
+      "aliases": ["áo cardigan len mỏng", "áo cardigan len", "áo cardigan", "cardigan len"]
+    },
+    {
+      "sku": "BL-01",
+      "category_id": "CAT-BL",
+      "name": "Áo ba lỗ cotton thể thao",
+      "aliases": ["áo ba lỗ cotton thể thao", "áo ba lỗ thể thao", "áo ba lỗ cotton"]
+    },
+    {
+      "sku": "BL-02",
+      "category_id": "CAT-BL",
+      "name": "Áo ba lỗ gân ôm",
+      "aliases": ["áo ba lỗ gân ôm", "áo ba lỗ gân", "ba lỗ gân"]
+    }
+  ]
+}

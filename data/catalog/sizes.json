@@ -1,0 +1,13 @@
+{
+  "sizes": [
+    { "code": "S", "aliases": ["s", "size s", "sz s", "cỡ s"] },
+    { "code": "M", "aliases": ["m", "size m", "sz m", "cỡ m"] },
+    { "code": "L", "aliases": ["l", "size l", "sz l", "cỡ l"] },
+    { "code": "XL", "aliases": ["xl", "size xl", "sz xl", "cỡ xl"] },
+    { "code": "XXL", "aliases": ["xxl", "2xl", "size xxl", "sz xxl", "size 2xl", "sz 2xl"] },
+    { "code": "FREESIZE", "aliases": ["freesize", "free size", "size freesize", "sz freesize", "fs"] }
+  ],
+  "ambiguous_sizes": [
+    { "aliases": ["size vừa", "cỡ vừa", "size lớn", "cỡ lớn", "form vừa", "mặc vừa"], "reason": "Mô tả tương đối, chưa quy đổi được sang S/M/L/XL/XXL/FREESIZE" }
+  ]
+}

@@ -1,0 +1,28 @@
+package com.example.voie.controller;
+
+import com.example.voie.entity.dto.response.BaseResponse;
+import com.example.voie.entity.dto.response.ReportSummaryResponse;
+import com.example.voie.service.ReportService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/reports")
+@RequiredArgsConstructor
+@Tag(name = "Operational Reports (Skeleton)", description = "Server-side analytics for orders, AI comments & extraction quality")
+public class ReportController {
+
+    private final ReportService reportService;
+
+    @GetMapping("/summary")
+    @PreAuthorize("hasAuthority('PERM_ORDER_READ')")
+    @Operation(summary = "[Skeleton] Get operational metrics summary")
+    public BaseResponse<ReportSummaryResponse> getSummary() {
+        return BaseResponse.success(reportService.getOperationalSummary());
+    }
+}

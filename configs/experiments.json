@@ -1,0 +1,44 @@
+{
+  "experiment_suite": "VOIE_Step3_Extraction_Comparison",
+  "seed": 20261128,
+  "models": [
+    {
+      "id": "M1_baseline_regex",
+      "name": "Baseline Regex + Dictionary",
+      "description": "Rule-based regex and accented/basic unaccented catalog dictionary without statistical sequence modeling or context disambiguation.",
+      "params": {
+        "fuzzy_matching": false,
+        "context_disambiguation": false
+      }
+    },
+    {
+      "id": "M2_ner_perceptron",
+      "name": "Averaged Structured Perceptron BIO-NER",
+      "description": "Linear-chain BIO sequence tagger trained on train split using lexical, character n-gram, shape, context window, transition, and soft cue features; basic normalizer.",
+      "params": {
+        "epochs": 12,
+        "learning_rate": 1.0,
+        "shuffle_seed": 20261128,
+        "use_gazetteer_features": true,
+        "context_disambiguation": false,
+        "fuzzy_matching": false
+      }
+    },
+    {
+      "id": "M3_hybrid_ner_norm",
+      "name": "Hybrid BIO-NER + Context Disambiguation & Fuzzy Catalog Normalizer",
+      "description": "Improved pipeline combining the trained BIO-NER sequence tagger with typo-tolerant catalog matching (edit distance <= 1), QTY/PHONE/PRICE/ADDR context guardrails, and strict Hard Constraints status checker.",
+      "params": {
+        "epochs": 12,
+        "learning_rate": 1.0,
+        "shuffle_seed": 20261128,
+        "use_gazetteer_features": true,
+        "context_disambiguation": true,
+        "fuzzy_matching": true,
+        "max_edit_distance": 1,
+        "ambiguous_fallback": true
+      }
+    }
+  ],
+  "tuning_policy": "All rules, dictionary refinements, epoch selection, and thresholds tuned exclusively on train and val splits. test_internal and test_independent are held out for final evaluation."
+}

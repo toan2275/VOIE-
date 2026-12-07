@@ -1,0 +1,192 @@
+{
+  "version": "1.0.0",
+  "description": "18 đoạn hội thoại mẫu đa lượt kiểu Pancake cho cửa hàng áo Voie (bao gồm có dấu, không dấu, viết tắt, khách đổi ý, mua thêm, mơ hồ, ngoài danh mục và tiếng bồi Anh-Việt)",
+  "conversations": [
+    {
+      "id": "CONV-01",
+      "customer_name": "Chị Lan",
+      "channel": "Messenger",
+      "phenomena": ["accented", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "09:10", "selectable": true, "default_selected": true, "text": "Shop ơi cho mình 2 áo thun cổ tròn màu đen size L nhé" },
+        { "id": "m2", "sender": "staff", "time": "09:11", "selectable": false, "default_selected": false, "text": "Dạ shop còn đủ ạ, chị cho em xin tên, sđt và địa chỉ giao nhé." },
+        { "id": "m3", "sender": "customer", "time": "09:12", "selectable": true, "default_selected": true, "text": "Người nhận chị Lan, sđt 0909.123.456, giao về 15 Lê Lợi Q1 chiều mai nha" }
+      ]
+    },
+    {
+      "id": "CONV-02",
+      "customer_name": "Anh Minh",
+      "channel": "Zalo",
+      "phenomena": ["unaccented", "abbreviation", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "09:20", "selectable": true, "default_selected": true, "text": "cho minh 2c ao polo ca sau trang sz M" },
+        { "id": "m2", "sender": "customer", "time": "09:21", "selectable": true, "default_selected": true, "text": "dc 248 Nguyen Trai, Thanh Xuan, HN, sdt 0912345678, ch mai" }
+      ]
+    },
+    {
+      "id": "CONV-03",
+      "customer_name": "Em Hà",
+      "channel": "Messenger",
+      "phenomena": ["accented", "change_mind"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "09:35", "selectable": true, "default_selected": true, "text": "Lấy mình 1 áo hoodie nỉ bông màu đen size L, giao 82 Trần Hưng Đạo, Q5" },
+        { "id": "m2", "sender": "staff", "time": "09:36", "selectable": false, "default_selected": false, "text": "Dạ đơn mình là 1 hoodie nỉ bông đen size L đúng không ạ?" },
+        { "id": "m3", "sender": "customer", "time": "09:37", "selectable": true, "default_selected": true, "text": "À thôi đổi thành 2 cái màu xám size XL nhé, sđt 0388123987" }
+      ]
+    },
+    {
+      "id": "CONV-04",
+      "customer_name": "Bạn Nam",
+      "channel": "Messenger",
+      "phenomena": ["unaccented", "change_mind", "abbreviation"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "10:02", "selectable": true, "default_selected": true, "text": "dat 1 ao so mi tay dai trang sz L ve 105 Cau Giay, Ha Noi" },
+        { "id": "m2", "sender": "customer", "time": "10:04", "selectable": true, "default_selected": true, "text": "doi dia chi sang 76 Ly Thuong Kiet, Hoan Kiem, sdt 0987 654 321 giup minh nha" }
+      ]
+    },
+    {
+      "id": "CONV-05",
+      "customer_name": "Chị Hương",
+      "channel": "Zalo",
+      "phenomena": ["accented", "add_item", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "10:15", "selectable": true, "default_selected": true, "text": "Cho chị 1 áo sơ mi đũi cổ tàu màu kem size M" },
+        { "id": "m2", "sender": "customer", "time": "10:16", "selectable": true, "default_selected": true, "text": "Mua thêm 2 áo thun tay lỡ màu trắng size L nữa em nhé" },
+        { "id": "m3", "sender": "customer", "time": "10:17", "selectable": true, "default_selected": true, "text": "Giao về 19/4 Hoàng Hoa Thám, Bình Thạnh, chị Hương 0934-567-890" }
+      ]
+    },
+    {
+      "id": "CONV-06",
+      "customer_name": "Anh Tuấn",
+      "channel": "Messenger",
+      "phenomena": ["missing_fields", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "10:30", "selectable": true, "default_selected": true, "text": "Shop gửi giúp áo khoác bomber kaki xanh rêu size XL" },
+        { "id": "m2", "sender": "customer", "time": "10:31", "selectable": true, "default_selected": true, "text": "Ship tới 33 Nguyễn Văn Cừ, Q1 nhé" }
+      ]
+    },
+    {
+      "id": "CONV-07",
+      "customer_name": "Em Linh",
+      "channel": "Messenger",
+      "phenomena": ["ambiguous", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "10:45", "selectable": true, "default_selected": true, "text": "Lấy 1 cái áo màu xanh size vừa nha shop" },
+        { "id": "m2", "sender": "customer", "time": "10:46", "selectable": true, "default_selected": true, "text": "Giao 412 Cách Mạng Tháng 8, Q3" }
+      ]
+    },
+    {
+      "id": "CONV-08",
+      "customer_name": "Bạn Trang",
+      "channel": "Zalo",
+      "phenomena": ["out_of_catalog"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "11:00", "selectable": true, "default_selected": true, "text": "Shop có bán 2 quần jean đen size M giao 12A Phan Xích Long, Phú Nhuận không ạ?" }
+      ]
+    },
+    {
+      "id": "CONV-09",
+      "customer_name": "Anh Hùng",
+      "channel": "Messenger",
+      "phenomena": ["unaccented", "typo", "price_note"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "11:15", "selectable": true, "default_selected": true, "text": "cho mh 3c ao thunn trnag sz L loai 199k" },
+        { "id": "m2", "sender": "customer", "time": "11:16", "selectable": true, "default_selected": true, "text": "anh Hung 0865432109, dc 509 Quang Trung, Go Vap" }
+      ]
+    },
+    {
+      "id": "CONV-10",
+      "customer_name": "Chị Thảo",
+      "channel": "Messenger",
+      "phenomena": ["mixed_lang_slang", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "11:28", "selectable": true, "default_selected": true, "text": "bro ship cho t 2 tee basic black sz M nhe" },
+        { "id": "m2", "sender": "customer", "time": "11:29", "selectable": true, "default_selected": true, "text": "addr 88 Hai Ba Trung, Q1, call 0903.888.999 pls, budget 250k" }
+      ]
+    },
+    {
+      "id": "CONV-11",
+      "customer_name": "Bùi Minh Quân",
+      "channel": "Zalo",
+      "phenomena": ["mixed_lang_slang", "change_mind"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "11:45", "selectable": true, "default_selected": true, "text": "order 1 hoodie zip grey sz L ship 27 Ton Duc Thang, Dong Da" },
+        { "id": "m2", "sender": "customer", "time": "11:46", "selectable": true, "default_selected": true, "text": "sorry doi thanh navy sz XL giup nha, sdt 0918 222 333" }
+      ]
+    },
+    {
+      "id": "CONV-12",
+      "customer_name": "Phạm Thu Hà",
+      "channel": "Messenger",
+      "phenomena": ["accented", "change_mind", "price_note"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "13:05", "selectable": true, "default_selected": true, "text": "Mình đặt 1 áo cardigan len mỏng màu nâu mẫu 290k" },
+        { "id": "m2", "sender": "customer", "time": "13:06", "selectable": true, "default_selected": true, "text": "Sửa lại giúp mình sang áo len cổ lọ màu đỏ đô, size M, số lượng 2 cái" },
+        { "id": "m3", "sender": "customer", "time": "13:07", "selectable": true, "default_selected": true, "text": "Phạm Thu Hà 0778901234 nhận ở 64 Pasteur, Q3 chiều mai" }
+      ]
+    },
+    {
+      "id": "CONV-13",
+      "customer_name": "Ngô Tấn Phát",
+      "channel": "Messenger",
+      "phenomena": ["abbreviation", "unaccented", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "13:20", "selectable": true, "default_selected": true, "text": "ad len don 2c ao ba lo cotton den sz xl" },
+        { "id": "m2", "sender": "customer", "time": "13:21", "selectable": true, "default_selected": true, "text": "d/c 204 Su Van Hanh, Q10, sdt 0399456123, trc 5h ch" }
+      ]
+    },
+    {
+      "id": "CONV-14",
+      "customer_name": "Cô Mai",
+      "channel": "Zalo",
+      "phenomena": ["accented", "add_item"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "14:00", "selectable": true, "default_selected": true, "text": "Cô lấy 1 áo sơ mi tay ngắn oxford trắng size L" },
+        { "id": "m2", "sender": "customer", "time": "14:02", "selectable": true, "default_selected": true, "text": "Thêm 1 áo polo phối cổ dệt xanh navy size XL cho chú Hải" },
+        { "id": "m3", "sender": "customer", "time": "14:03", "selectable": true, "default_selected": true, "text": "Giao 130 Xã Đàn, Đống Đa, Hà Nội - 0945.678.901" }
+      ]
+    },
+    {
+      "id": "CONV-15",
+      "customer_name": "Anh Khôi",
+      "channel": "Messenger",
+      "phenomena": ["mixed_lang_slang", "missing_fields"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "14:25", "selectable": true, "default_selected": true, "text": "shop check dum minh sweater ni white freesize con k, lay 2 pcs" },
+        { "id": "m2", "sender": "customer", "time": "14:26", "selectable": true, "default_selected": true, "text": "ship ve 18 Le Duan, Hai Chau giup nha" }
+      ]
+    },
+    {
+      "id": "CONV-16",
+      "customer_name": "Chị Ngọc",
+      "channel": "Messenger",
+      "phenomena": ["conflict_ambiguous", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "15:10", "selectable": true, "default_selected": true, "text": "Cho chị 2 áo thun form rộng màu hồng size M" },
+        { "id": "m2", "sender": "customer", "time": "15:12", "selectable": true, "default_selected": true, "text": "3 áo thun form rộng màu hồng size L, sđt 0971234890" }
+      ]
+    },
+    {
+      "id": "CONV-17",
+      "customer_name": "Bạn Khoa",
+      "channel": "Zalo",
+      "phenomena": ["unaccented", "change_mind", "typo"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "15:40", "selectable": true, "default_selected": true, "text": "lay 1 ao khoac du xma sz m, 11 Phan Chu Trinh, Da Lat" },
+        { "id": "m2", "sender": "customer", "time": "15:41", "selectable": true, "default_selected": true, "text": "a thoi doi qua ao khoac denim mau den sie L nha, 0703 998 877" }
+      ]
+    },
+    {
+      "id": "CONV-18",
+      "customer_name": "Tạ Kim Ngân",
+      "channel": "Messenger",
+      "phenomena": ["accented", "noise_filter", "multi_turn"],
+      "messages": [
+        { "id": "m1", "sender": "customer", "time": "16:00", "selectable": false, "default_selected": false, "text": "Shop ơi tư vấn giúp mình mẫu mặc mát đi chơi với ạ?" },
+        { "id": "m2", "sender": "staff", "time": "16:01", "selectable": false, "default_selected": false, "text": "Dạ bên em có áo thun cổ tim và áo ba lỗ gân ôm mặc rất mát ạ." },
+        { "id": "m3", "sender": "customer", "time": "16:02", "selectable": true, "default_selected": true, "text": "Vậy chốt cho Ngân 2 cái áo thun cổ tim màu be size S nhé, sđt 0898 111 222" },
+        { "id": "m4", "sender": "customer", "time": "16:03", "selectable": true, "default_selected": true, "text": "Giao tối nay về 45 Nguyễn Thị Minh Khai, Nha Trang giúp mình" }
+      ]
+    }
+  ]
+}
