@@ -1,0 +1,297 @@
+{
+  "info": {
+    "name": "VOIE Backend API",
+    "description": "Postman collection for VOIE Backend (Auth, Catalog, Extraction M1/M2/M3, LLM, Draft Orders, Reference Data)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "orderId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health & Reference",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/health" }
+        },
+        {
+          "name": "Quick Samples",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/samples" }
+        },
+        {
+          "name": "Sample Conversations (18)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/conversations" }
+        },
+        {
+          "name": "Model Benchmarks",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/benchmarks" }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.access_token) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.access_token);",
+                  "  pm.collectionVariables.set('refreshToken', json.data.refresh_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"Admin@123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh-token"
+          }
+        },
+        {
+          "name": "My Permissions",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/my-permissions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Catalog",
+      "item": [
+        {
+          "name": "Get Full Catalog",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/catalog" }
+        },
+        {
+          "name": "Upsert Product (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"AT-05\",\n  \"category_id\": \"CAT-AT\",\n  \"name\": \"Áo thun cổ trụ\",\n  \"aliases\": [\"áo thun cổ trụ\", \"thun trụ\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/catalog/products"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Extraction & LLM",
+      "item": [
+        {
+          "name": "Extract Single Message (M3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"cho minh 2 ao thun den size L, giao 15 le loi q1\",\n  \"method\": \"M3_hybrid_ner_norm\",\n  \"use_llm\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/extract"
+          }
+        },
+        {
+          "name": "Extract Multi-Turn (Change Mind)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"M3_hybrid_ner_norm\",\n  \"use_llm\": false,\n  \"turns\": [\n    { \"id\": \"m1\", \"text\": \"Lấy mình 1 áo hoodie nỉ bông màu đen size L, giao 82 Trần Hưng Đạo, Q5\" },\n    { \"id\": \"m2\", \"text\": \"À thôi đổi thành 2 cái màu xám size XL nhé, sđt 0388123987\" }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/extract-turns"
+          }
+        },
+        {
+          "name": "Compare M1 vs M2 vs M3",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"bro ship cho t 2 tee basic black sz M, addr 15 le loi q1, call 0909123456, budget 200k\",\n  \"use_llm\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/compare"
+          }
+        },
+        {
+          "name": "Suggest Customer Question",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"field\": \"PHONE\",\n  \"status\": \"MISSING\",\n  \"customer_name\": \"Chị Lan\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/llm/suggest-question"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Draft Orders",
+      "item": [
+        {
+          "name": "Create Draft Order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('orderId', json.data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"raw_message\": \"Cho chị 2 áo thun cổ tròn màu đen size L, 0909123456, giao 15 le loi q1\",\n  \"customer_name\": \"Chị Lan\",\n  \"phone\": \"0909123456\",\n  \"shipping_address\": \"15 le loi q1\",\n  \"extraction_engine\": \"M3_hybrid_ner_norm\",\n  \"items\": [\n    {\n      \"sku\": \"AT-01\",\n      \"raw_product_text\": \"áo thun cổ tròn\",\n      \"quantity\": 2,\n      \"color\": \"Đen\",\n      \"size\": \"L\"\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/orders"
+          }
+        },
+        {
+          "name": "List Draft Orders",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/orders?page=0&size=20"
+          }
+        },
+        {
+          "name": "Review Draft Order",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CONFIRMED\",\n  \"note\": \"Đã chốt đơn với khách\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/orders/{{orderId}}/review"
+          }
+        }
+      ]
+    },
+    {
+      "name": "G. Sale Posts, AI Comments & Facebook Webhook",
+      "item": [
+        {
+          "name": "List Sale Posts",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/posts?page=0&size=20"
+          }
+        },
+        {
+          "name": "Create Sale Post (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_sku\": \"AT-01\",\n  \"platform\": \"MULTI_CHANNEL\",\n  \"external_post_id\": \"fb_post_custom_01\",\n  \"title\": \"Áo thun cổ tròn basic 159k\",\n  \"content\": \"Cotton 100%, đủ màu Đen, Trắng, Xám, size S-XXL.\",\n  \"price_vnd\": 159000,\n  \"auto_reply_enabled\": true,\n  \"auto_create_order_enabled\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/posts"
+          }
+        },
+        {
+          "name": "Customer Comment Under Post (AI Auto-Reply)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"author_name\": \"Minh Anh\",\n  \"comment_text\": \"Cho mình 2 áo thun cổ tròn màu đen size L nhé\",\n  \"use_llm\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/posts/60000000-0000-0000-0000-000000000001/comments"
+          }
+        },
+        {
+          "name": "List Post Comments & AI Replies",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/posts/60000000-0000-0000-0000-000000000001/comments?page=0&size=20"
+          }
+        },
+        {
+          "name": "Facebook Webhook Verification (Challenge)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/webhooks/facebook?hub.mode=subscribe&hub.verify_token={{fbVerifyToken}}&hub.challenge=123456"
+          }
+        },
+        {
+          "name": "Facebook Webhook Comment Event",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"object\": \"page\",\n  \"entry\": [\n    {\n      \"id\": \"page_001\",\n      \"changes\": [\n        {\n          \"field\": \"feed\",\n          \"value\": {\n            \"item\": \"comment\",\n            \"verb\": \"add\",\n            \"comment_id\": \"fb_cmt_001\",\n            \"post_id\": \"fb_post_voie_at01\",\n            \"parent_id\": \"fb_post_voie_at01\",\n            \"message\": \"Áo này giá bao nhiêu và có size XL không shop?\",\n            \"from\": { \"id\": \"user_001\", \"name\": \"Lan Anh\" }\n          }\n        }\n      ]\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/webhooks/facebook"
+          }
+        }
+      ]
+    }
+  ]
+}

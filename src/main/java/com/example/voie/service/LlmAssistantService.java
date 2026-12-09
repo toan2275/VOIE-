@@ -1,0 +1,48 @@
+package com.example.voie.service;
+
+import com.example.voie.entity.dto.request.LlmOptionsRequest;
+import com.example.voie.entity.dto.request.SuggestQuestionRequest;
+import com.example.voie.entity.dto.response.FieldResultResponse;
+import com.example.voie.entity.dto.response.LlmPreprocessResponse;
+import com.example.voie.entity.dto.response.LlmStatusResponse;
+import com.example.voie.entity.dto.response.SuggestQuestionResponse;
+import com.example.voie.entity.enums.CommentIntent;
+
+import java.util.List;
+import java.util.Map;
+
+public interface LlmAssistantService {
+
+    record CommentReplyContext(
+            String postTitle,
+            String postContent,
+            Integer postPriceVnd,
+            String productSku,
+            String productName,
+            String authorName,
+            String rawCommentText,
+            String normalizedCommentText,
+            CommentIntent intent,
+            Map<String, FieldResultResponse> fields,
+            List<String> missingOrAmbiguousFields,
+            String draftOrderCode,
+            List<String> availableColors,
+            List<String> availableSizes
+    ) {
+    }
+
+    record CommentReplyGenerationResult(
+            String replyText,
+            String providerUsed,
+            String fallbackReason
+    ) {
+    }
+
+    LlmStatusResponse getStatus();
+
+    LlmPreprocessResponse normalizeMixedSlang(String text, LlmOptionsRequest options);
+
+    SuggestQuestionResponse suggestCustomerQuestion(SuggestQuestionRequest request);
+
+    CommentReplyGenerationResult generatePostCommentReply(CommentReplyContext context, LlmOptionsRequest options);
+}

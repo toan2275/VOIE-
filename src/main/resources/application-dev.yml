@@ -1,0 +1,8 @@
+spring:
+  jpa:
+    show-sql: false
+
+logging:
+  level:
+    com.example.voie: DEBUG
+    org.springframework.security: DEBUG
