@@ -22,7 +22,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -56,14 +58,23 @@ public class CatalogController {
     }
 
     @GetMapping("/products")
-    @Operation(summary = "Search active products by category code or keyword")
+    @Operation(summary = "Search products by category code, keyword and selling status")
     public ResponseEntity<BaseResponse<PageResponse<ProductResponse>>> getProducts(
             @RequestParam(required = false) String categoryCode,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean active,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("sku").ascending());
-        return ResponseEntity.ok(BaseResponse.success(catalogService.searchProducts(categoryCode, keyword, pageable)));
+        return ResponseEntity.ok(BaseResponse.success(
+                catalogService.searchProducts(categoryCode, keyword, active, pageable)));
+    }
+
+    @GetMapping("/products/next-sku")
+    @PreAuthorize("hasAuthority('PERM_CATALOG_UPDATE')")
+    @Operation(summary = "Preview next auto-generated product SKU for a category")
+    public ResponseEntity<BaseResponse<String>> getNextProductSku(@RequestParam String categoryCode) {
+        return ResponseEntity.ok(BaseResponse.success(catalogService.generateNextProductSku(categoryCode)));
     }
 
     @GetMapping("/products/{sku}")
@@ -102,5 +113,37 @@ public class CatalogController {
         return ResponseEntity.ok(BaseResponse.success(
                 catalogService.upsertColor(request),
                 "Cập nhật màu sắc vào catalog thành công"));
+    }
+
+    @PatchMapping("/products/{sku}/status")
+    @PreAuthorize("hasAuthority('PERM_CATALOG_UPDATE')")
+    @Operation(summary = "Toggle product selling status (active/inactive) by SKU")
+    public ResponseEntity<BaseResponse<CatalogOverviewResponse>> updateProductStatus(
+            @PathVariable String sku,
+            @RequestParam boolean active) {
+        String message = active
+                ? "Đã mở kinh doanh lại sản phẩm thành công"
+                : "Đã ngừng kinh doanh sản phẩm thành công";
+        return ResponseEntity.ok(BaseResponse.success(
+                catalogService.updateProductStatus(sku, active),
+                message));
+    }
+
+    @DeleteMapping("/products/{sku}")
+    @PreAuthorize("hasAuthority('PERM_CATALOG_UPDATE')")
+    @Operation(summary = "Soft-delete (deactivate) a shirt product by SKU")
+    public ResponseEntity<BaseResponse<CatalogOverviewResponse>> deleteProductBySku(@PathVariable String sku) {
+        return ResponseEntity.ok(BaseResponse.success(
+                catalogService.deleteProductBySku(sku),
+                "Đã ngừng kinh doanh sản phẩm khỏi catalog thành công"));
+    }
+
+    @DeleteMapping("/colors/{code}")
+    @PreAuthorize("hasAuthority('PERM_CATALOG_UPDATE')")
+    @Operation(summary = "Delete an unused catalog color by code")
+    public ResponseEntity<BaseResponse<CatalogOverviewResponse>> deleteColorByCode(@PathVariable String code) {
+        return ResponseEntity.ok(BaseResponse.success(
+                catalogService.deleteColorByCode(code),
+                "Đã xóa màu sắc khỏi catalog thành công"));
     }
 }

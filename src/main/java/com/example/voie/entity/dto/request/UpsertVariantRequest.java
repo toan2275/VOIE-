@@ -4,23 +4,39 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 @Data
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public class UpsertVariantRequest {
-    @NotBlank
+
+    @NotBlank(message = "Mã SKU sản phẩm không được để trống")
+    @Size(max = 20, message = "Mã SKU sản phẩm tối đa 20 ký tự")
     private String productSku;
-    @NotBlank
+
+    @Size(max = 50, message = "Mã biến thể tối đa 50 ký tự")
     private String variantSku;
-    @NotBlank
+
+    @NotBlank(message = "Mã màu sắc không được để trống")
+    @Size(max = 30, message = "Mã màu sắc tối đa 30 ký tự")
     private String colorCode;
-    @NotBlank
+
+    @NotBlank(message = "Mã kích cỡ không được để trống")
+    @Size(max = 20, message = "Mã kích cỡ tối đa 20 ký tự")
     private String sizeCode;
-    @Min(0)
+
+    @NotNull(message = "Giá bán (VNĐ) không được để trống")
+    @Min(value = 0, message = "Giá bán (VNĐ) phải lớn hơn hoặc bằng 0")
     private Integer priceVnd = 0;
-    @Min(0)
+
+    @NotNull(message = "Số lượng tồn kho không được để trống")
+    @Min(value = 0, message = "Số lượng tồn kho phải lớn hơn hoặc bằng 0")
     private Integer stockQuantity = 0;
+
+    @Size(max = 500, message = "Đường dẫn ảnh tối đa 500 ký tự")
     private String imageUrl;
+
     private Boolean active = true;
 }

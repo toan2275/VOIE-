@@ -18,16 +18,15 @@ import java.util.List;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public class UpsertProductRequest {
 
-    @NotBlank(message = "SKU must not be blank")
-    @Size(max = 20)
+    @Size(max = 20, message = "Mã SKU tối đa 20 ký tự")
     private String sku;
 
-    @NotBlank(message = "Category ID must not be blank")
-    @Size(max = 20)
+    @NotBlank(message = "Nhóm sản phẩm không được để trống")
+    @Size(max = 36, message = "Mã nhóm sản phẩm tối đa 36 ký tự")
     private String categoryId;
 
-    @NotBlank(message = "Name must not be blank")
-    @Size(max = 150)
+    @NotBlank(message = "Tên sản phẩm không được để trống")
+    @Size(max = 150, message = "Tên sản phẩm tối đa 150 ký tự")
     private String name;
 
     private List<String> aliases;

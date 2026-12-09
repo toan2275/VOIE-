@@ -8,4 +8,5 @@ import java.util.List;
 public interface CatalogVariantService {
     List<ProductVariantResponse> getVariantsByProductSku(String productSku);
     ProductVariantResponse upsertVariant(UpsertVariantRequest request);
+    String deleteVariant(String variantId);
 }

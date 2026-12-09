@@ -31,6 +31,16 @@ public interface ProductRepository extends JpaRepository<Product, String> {
             """)
     List<Product> findAllActiveWithCategory();
 
+    @Query("""
+            SELECT p
+            FROM Product p
+            JOIN FETCH p.category c
+            ORDER BY p.sku ASC
+            """)
+    List<Product> findAllWithCategory();
+
+    List<Product> findBySkuStartingWithIgnoreCase(String skuPrefix);
+
     @Query(value = """
             SELECT p
             FROM Product p
