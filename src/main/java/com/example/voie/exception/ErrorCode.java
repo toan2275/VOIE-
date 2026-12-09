@@ -32,13 +32,19 @@ public enum ErrorCode {
     // Rate limiting errors
     RATE_LIMIT_EXCEEDED("RATE_001", "Bạn thao tác quá nhanh, vui lòng thử lại sau"),
 
-    // Catalog errors (Categories, Products, Colors)
+    // Catalog errors (Categories, Products, Colors, Sizes, Variants)
     CAT_001("CAT_001", "Không tìm thấy danh mục sản phẩm"),
     CAT_002("CAT_002", "Mã danh mục sản phẩm đã tồn tại"),
     PROD_001("PROD_001", "Không tìm thấy sản phẩm trong danh mục Voie"),
     PROD_002("PROD_002", "Mã SKU sản phẩm đã tồn tại"),
     PROD_003("PROD_003", "Dữ liệu sản phẩm không hợp lệ"),
     COL_001("COL_001", "Dữ liệu màu sắc không hợp lệ"),
+    COL_002("COL_002", "Không tìm thấy màu sắc trong danh mục"),
+    SIZE_001("SIZE_001", "Không tìm thấy kích cỡ trong danh mục"),
+    SIZE_002("SIZE_002", "Dữ liệu kích cỡ không hợp lệ"),
+    VAR_001("VAR_001", "Không tìm thấy biến thể sản phẩm"),
+    VAR_002("VAR_002", "Biến thể sản phẩm đã tồn tại"),
+    VAR_003("VAR_003", "Dữ liệu biến thể sản phẩm không hợp lệ"),
 
     // Draft Order & Extraction errors
     ORD_001("ORD_001", "Không tìm thấy đơn hàng nháp"),

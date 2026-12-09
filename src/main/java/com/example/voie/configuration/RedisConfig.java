@@ -5,12 +5,12 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.distributed.proxy.ProxyManager;
-import io.github.bucket4j.redis.redisson.cas.RedissonBasedProxyManager;
-import org.redisson.Redisson;
-import org.redisson.api.RedissonClient;
-import org.redisson.command.CommandAsyncExecutor;
-import org.redisson.config.Config;
-import org.redisson.config.SingleServerConfig;
+import io.github.bucket4j.distributed.serialization.Mapper;
+import io.github.bucket4j.redis.lettuce.cas.LettuceBasedProxyManager;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisURI;
+import io.lettuce.core.api.StatefulRedisConnection;
+import io.lettuce.core.codec.ByteArrayCodec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.annotation.Bean;
@@ -30,7 +30,7 @@ import org.springframework.data.redis.serializer.StringRedisSerializer;
 import java.time.Duration;
 
 /**
- * Redis, Redisson & Bucket4j configuration (aligned with WH-BE).
+ * Redis (Lettuce) & Bucket4j configuration compatible with Spring Boot 3.5.9 / Netty 4.1.130+.
  */
 @Configuration
 @Profile("!test")
@@ -95,24 +95,27 @@ public class RedisConfig {
     }
 
     @Bean(destroyMethod = "shutdown")
-    public RedissonClient redissonClient() {
-        Config config = new Config();
-        String address = String.format("redis://%s:%d", redisHost, redisPort);
-        SingleServerConfig single = config.useSingleServer()
-                .setAddress(address)
-                .setConnectionMinimumIdleSize(2)
-                .setConnectionPoolSize(16);
+    public RedisClient bucketLettuceClient() {
+        RedisURI.Builder uriBuilder = RedisURI.builder()
+                .withHost(redisHost)
+                .withPort(redisPort)
+                .withTimeout(Duration.ofSeconds(10));
         if (redisPassword != null && !redisPassword.isBlank()) {
-            single.setPassword(redisPassword);
+            uriBuilder.withPassword(redisPassword.toCharArray());
         }
-        return Redisson.create(config);
+        return RedisClient.create(uriBuilder.build());
+    }
+
+    @Bean(destroyMethod = "close")
+    public StatefulRedisConnection<byte[], byte[]> bucketLettuceConnection(RedisClient bucketLettuceClient) {
+        return bucketLettuceClient.connect(ByteArrayCodec.INSTANCE);
     }
 
     @Bean
-    public ProxyManager<String> bucketProxyManager(RedissonClient redissonClient) {
-        CommandAsyncExecutor executor = ((Redisson) redissonClient).getCommandExecutor();
-        return RedissonBasedProxyManager
-                .builderFor(executor)
+    public ProxyManager<String> bucketProxyManager(StatefulRedisConnection<byte[], byte[]> bucketLettuceConnection) {
+        return LettuceBasedProxyManager
+                .builderFor(bucketLettuceConnection)
+                .withKeyMapper(Mapper.STRING)
                 .withExpirationStrategy(
                         ExpirationAfterWriteStrategy
                                 .basedOnTimeForRefillingBucketUpToMax(Duration.ofMinutes(10))

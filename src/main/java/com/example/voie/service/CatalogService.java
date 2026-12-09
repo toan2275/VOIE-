@@ -16,13 +16,21 @@ public interface CatalogService {
 
     List<CategoryResponse> getAllCategories();
 
-    PageResponse<ProductResponse> searchProducts(String categoryCode, String keyword, Pageable pageable);
+    PageResponse<ProductResponse> searchProducts(String categoryCode, String keyword, Boolean active, Pageable pageable);
 
     ProductResponse getProductBySku(String sku);
+
+    String generateNextProductSku(String categoryKey);
 
     CatalogOverviewResponse upsertProduct(UpsertProductRequest request);
 
     CatalogOverviewResponse upsertColor(UpsertColorRequest request);
+
+    CatalogOverviewResponse deleteProductBySku(String sku);
+
+    CatalogOverviewResponse updateProductStatus(String sku, boolean active);
+
+    CatalogOverviewResponse deleteColorByCode(String code);
 
     long countCategories();
 
