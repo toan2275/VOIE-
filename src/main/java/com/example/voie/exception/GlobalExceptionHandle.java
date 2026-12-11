@@ -53,7 +53,7 @@ public class GlobalExceptionHandle {
             Map.entry("code", "Mã"),
             Map.entry("sku", "Mã SKU"),
             Map.entry("productSku", "Mã SKU sản phẩm"),
-            Map.entry("variantSku", "Mã biến thể"),
+            Map.entry("variantSku", "Mã phân loại"),
             Map.entry("colorCode", "Mã màu sắc"),
             Map.entry("sizeCode", "Mã kích cỡ"),
             Map.entry("priceVnd", "Giá bán (VNĐ)"),

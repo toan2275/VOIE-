@@ -79,7 +79,7 @@ public class CatalogServiceImpl implements CatalogService {
             String keyword,
             Boolean active,
             Pageable pageable) {
-        String normalizedCategory = normalizeCodeOrNull(categoryCode);
+        String normalizedCategory = catalogMapper.normalizeCodeOrNull(categoryCode);
         String normalizedKeyword = keyword == null ? "" : TextUtils.normalizeLookup(keyword);
 
         List<ProductResponse> matched = productRepository.findAllWithCategory().stream()
@@ -102,7 +102,7 @@ public class CatalogServiceImpl implements CatalogService {
     @Override
     @Transactional(readOnly = true)
     public ProductResponse getProductBySku(String sku) {
-        String normalizedSku = requireNormalizedCode(
+        String normalizedSku = catalogMapper.requireUpperCode(
                 sku,
                 "Mã SKU sản phẩm không được để trống.",
                 ErrorCode.PROD_003
@@ -125,15 +125,14 @@ public class CatalogServiceImpl implements CatalogService {
     @Override
     @Transactional
     public CatalogOverviewResponse upsertProduct(UpsertProductRequest request) {
-        String cleanedName = requireCleanText(
+        String cleanedName = catalogMapper.requireCleanText(
                 request.getName(),
                 "Tên sản phẩm không được để trống.",
                 ErrorCode.PROD_003
         );
         Category category = resolveCategory(request.getCategoryId());
-        String normalizedSku = (request.getSku() == null || request.getSku().isBlank())
-                ? buildNextAvailableSku(category)
-                : request.getSku().trim().toUpperCase(Locale.ROOT);
+        String requestedSku = catalogMapper.normalizeCodeOrNull(request.getSku());
+        String normalizedSku = requestedSku != null ? requestedSku : buildNextAvailableSku(category);
         String serializedAliases = catalogMapper.serializeAliases(request.getAliases());
 
         Product product = productRepository.findBySkuWithCategory(normalizedSku)
@@ -157,12 +156,12 @@ public class CatalogServiceImpl implements CatalogService {
     @Override
     @Transactional
     public CatalogOverviewResponse upsertColor(UpsertColorRequest request) {
-        String normalizedCode = requireNormalizedCode(
+        String normalizedCode = catalogMapper.requireUpperCode(
                 request.getCode(),
                 "Mã màu sắc không được để trống.",
                 ErrorCode.COL_001
         );
-        String cleanedName = requireCleanText(
+        String cleanedName = catalogMapper.requireCleanText(
                 request.getName(),
                 "Tên màu sắc không được để trống.",
                 ErrorCode.COL_001
@@ -177,7 +176,7 @@ public class CatalogServiceImpl implements CatalogService {
         boolean targetAmbiguous = request.getAmbiguous() != null
                 ? request.getAmbiguous()
                 : Boolean.TRUE.equals(color.getAmbiguous());
-        String cleanedReason = cleanOptionalText(request.getReason());
+        String cleanedReason = catalogMapper.cleanOptionalText(request.getReason());
         if (cleanedReason == null && request.getAmbiguous() == null) {
             cleanedReason = color.getAmbiguousReason();
         }
@@ -203,7 +202,7 @@ public class CatalogServiceImpl implements CatalogService {
     @Override
     @Transactional
     public CatalogOverviewResponse updateProductStatus(String sku, boolean active) {
-        String normalizedSku = requireNormalizedCode(
+        String normalizedSku = catalogMapper.requireUpperCode(
                 sku,
                 "Mã SKU sản phẩm không được để trống.",
                 ErrorCode.PROD_003
@@ -239,7 +238,7 @@ public class CatalogServiceImpl implements CatalogService {
     @Override
     @Transactional
     public CatalogOverviewResponse deleteColorByCode(String code) {
-        String normalizedCode = requireNormalizedCode(
+        String normalizedCode = catalogMapper.requireUpperCode(
                 code,
                 "Mã màu sắc không được để trống.",
                 ErrorCode.COL_001
@@ -252,7 +251,7 @@ public class CatalogServiceImpl implements CatalogService {
         if (variantRepository.existsByColorCodeIgnoreCase(color.getCode())) {
             throw new BadRequestException(
                     "Không thể xóa màu '" + color.getName() + "' (" + color.getCode()
-                            + ") vì đang có biến thể sản phẩm sử dụng màu này. Vui lòng xóa hoặc đổi màu các biến thể liên quan trước.",
+                            + ") vì đang có phân loại sản phẩm sử dụng màu này. Vui lòng xóa hoặc đổi màu các phân loại liên quan trước.",
                     ErrorCode.COL_001
             );
         }
@@ -332,7 +331,7 @@ public class CatalogServiceImpl implements CatalogService {
                 && !Boolean.TRUE.equals(existingColor.getAmbiguous())
                 && variantRepository.existsByColorCodeIgnoreCase(existingColor.getCode())) {
             throw new BadRequestException(
-                    "Không thể chuyển màu '" + existingColor.getName() + "' sang trạng thái mơ hồ vì đang có biến thể sản phẩm sử dụng màu này.",
+                    "Không thể chuyển màu '" + existingColor.getName() + "' sang trạng thái mơ hồ vì đang có phân loại sản phẩm sử dụng màu này.",
                     ErrorCode.COL_001
             );
         }
@@ -348,34 +347,6 @@ public class CatalogServiceImpl implements CatalogService {
         }
         return normalizedCategory.equalsIgnoreCase(category.getCategoryCode())
                 || normalizedCategory.equalsIgnoreCase(category.getId());
-    }
-
-    private String requireNormalizedCode(String raw, String errorMessage, ErrorCode errorCode) {
-        if (raw == null || raw.isBlank()) {
-            throw new BadRequestException(errorMessage, errorCode);
-        }
-        return raw.trim().toUpperCase(Locale.ROOT);
-    }
-
-    private String requireCleanText(String raw, String errorMessage, ErrorCode errorCode) {
-        if (raw == null || raw.isBlank()) {
-            throw new BadRequestException(errorMessage, errorCode);
-        }
-        return TextUtils.toNfc(raw).replaceAll("\\s+", " ").trim();
-    }
-
-    private String cleanOptionalText(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        return TextUtils.toNfc(raw).replaceAll("\\s+", " ").trim();
-    }
-
-    private String normalizeCodeOrNull(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        return raw.trim().toUpperCase(Locale.ROOT);
     }
 
     /**
