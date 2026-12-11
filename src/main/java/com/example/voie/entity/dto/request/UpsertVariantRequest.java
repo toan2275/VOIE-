@@ -16,7 +16,7 @@ public class UpsertVariantRequest {
     @Size(max = 20, message = "Mã SKU sản phẩm tối đa 20 ký tự")
     private String productSku;
 
-    @Size(max = 50, message = "Mã biến thể tối đa 50 ký tự")
+    @Size(max = 50, message = "Mã phân loại tối đa 50 ký tự")
     private String variantSku;
 
     @NotBlank(message = "Mã màu sắc không được để trống")
@@ -39,4 +39,6 @@ public class UpsertVariantRequest {
     private String imageUrl;
 
     private Boolean active = true;
+
+    private Boolean createOnly = false;
 }

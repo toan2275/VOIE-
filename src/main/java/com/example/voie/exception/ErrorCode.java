@@ -42,9 +42,10 @@ public enum ErrorCode {
     COL_002("COL_002", "Không tìm thấy màu sắc trong danh mục"),
     SIZE_001("SIZE_001", "Không tìm thấy kích cỡ trong danh mục"),
     SIZE_002("SIZE_002", "Dữ liệu kích cỡ không hợp lệ"),
-    VAR_001("VAR_001", "Không tìm thấy biến thể sản phẩm"),
-    VAR_002("VAR_002", "Biến thể sản phẩm đã tồn tại"),
-    VAR_003("VAR_003", "Dữ liệu biến thể sản phẩm không hợp lệ"),
+    VAR_001("VAR_001", "Không tìm thấy phân loại sản phẩm"),
+    VAR_002("VAR_002", "Phân loại sản phẩm đã tồn tại"),
+    VAR_003("VAR_003", "Dữ liệu phân loại sản phẩm không hợp lệ"),
+    VAR_004("VAR_004", "Phân loại sản phẩm hiện đang tạm ngưng bán"),
 
     // Draft Order & Extraction errors
     ORD_001("ORD_001", "Không tìm thấy đơn hàng nháp"),

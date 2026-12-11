@@ -50,19 +50,26 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
         Product product = resolveProduct(request.getProductSku());
         CatalogColor color = resolveCanonicalColor(request.getColorCode());
         CatalogSize size = resolveCanonicalSize(request.getSizeCode());
-        String normalizedVariantSku = (request.getVariantSku() == null || request.getVariantSku().isBlank())
-                ? String.format("%s-%s-%s", product.getSku(), color.getCode(), size.getCode()).toUpperCase(Locale.ROOT)
-                : request.getVariantSku().trim().toUpperCase(Locale.ROOT);
+        String requestedVariantSku = catalogMapper.normalizeCodeOrNull(request.getVariantSku());
+        String normalizedVariantSku = requestedVariantSku != null
+                ? requestedVariantSku
+                : String.format("%s-%s-%s", product.getSku(), color.getCode(), size.getCode()).toUpperCase(Locale.ROOT);
         validatePriceAndStock(request.getPriceVnd(), request.getStockQuantity());
 
-        ProductVariant variant = resolveOrPrepareVariant(product, normalizedVariantSku, color, size);
+        ProductVariant variant = resolveOrPrepareVariant(
+                product,
+                normalizedVariantSku,
+                color,
+                size,
+                Boolean.TRUE.equals(request.getCreateOnly())
+        );
         variant.setProduct(product);
         variant.setVariantSku(normalizedVariantSku);
         variant.setColorCode(color.getCode());
         variant.setSizeCode(size.getCode());
         variant.setPriceVnd(request.getPriceVnd());
         variant.setStockQuantity(request.getStockQuantity());
-        variant.setImageUrl(cleanOptionalUrl(request.getImageUrl()));
+        variant.setImageUrl(catalogMapper.trimToNull(request.getImageUrl()));
         variant.setActive(request.getActive() == null || request.getActive());
 
         ProductVariant saved = variantRepository.saveAndFlush(variant);
@@ -71,24 +78,50 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
 
     @Override
     @Transactional
+    public ProductVariantResponse updateVariantStatus(String variantId, boolean active) {
+        ProductVariant variant = resolveVariantById(variantId);
+        boolean currentlyActive = Boolean.TRUE.equals(variant.getActive());
+        if (currentlyActive == active) {
+            String stateText = active ? "đang bán" : "tạm ngưng bán";
+            throw new BadRequestException(
+                    "Phân loại '" + variant.getVariantSku() + "' hiện đã ở trạng thái " + stateText + ".",
+                    ErrorCode.VAR_003
+            );
+        }
+        variant.setActive(active);
+        ProductVariant saved = variantRepository.saveAndFlush(variant);
+        return catalogMapper.toVariantResponse(saved);
+    }
+
+    @Override
+    @Transactional
     public String deleteVariant(String variantId) {
+        ProductVariant variant = resolveVariantById(variantId);
+        if (!Boolean.TRUE.equals(variant.getActive())) {
+            throw new BadRequestException(
+                    "Phân loại '" + variant.getVariantSku() + "' hiện đã ở trạng thái tạm ngưng bán.",
+                    ErrorCode.VAR_003
+            );
+        }
+        variant.setActive(false);
+        variantRepository.saveAndFlush(variant);
+        return variant.getVariantSku();
+    }
+
+    private ProductVariant resolveVariantById(String variantId) {
         if (variantId == null || variantId.isBlank()) {
-            throw new BadRequestException("Mã định danh biến thể không được để trống.", ErrorCode.VAR_003);
+            throw new BadRequestException("Mã định danh phân loại không được để trống.", ErrorCode.VAR_003);
         }
         String trimmedId = variantId.trim();
-        ProductVariant variant = variantRepository.findById(trimmedId)
+        return variantRepository.findById(trimmedId)
                 .orElseThrow(() -> new NotFoundException(
-                        "Không tìm thấy biến thể sản phẩm với mã ID '" + trimmedId + "'.",
+                        "Không tìm thấy phân loại sản phẩm với mã ID '" + trimmedId + "'.",
                         ErrorCode.VAR_001
                 ));
-        String deletedSku = variant.getVariantSku();
-        variantRepository.delete(variant);
-        variantRepository.flush();
-        return deletedSku;
     }
 
     private Product resolveProduct(String rawSku) {
-        String normalizedSku = normalizeRequiredCode(rawSku, "Mã SKU sản phẩm không được để trống.");
+        String normalizedSku = catalogMapper.requireUpperCode(rawSku, "Mã SKU sản phẩm không được để trống.", ErrorCode.VAR_003);
         return productRepository.findBySkuWithCategory(normalizedSku)
                 .orElseThrow(() -> new NotFoundException(
                         "Không tìm thấy sản phẩm có mã SKU '" + normalizedSku + "' trong danh mục.",
@@ -97,7 +130,7 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
     }
 
     private CatalogColor resolveCanonicalColor(String rawColorCode) {
-        String normalizedCode = normalizeRequiredCode(rawColorCode, "Mã màu sắc không được để trống.");
+        String normalizedCode = catalogMapper.requireUpperCode(rawColorCode, "Mã màu sắc không được để trống.", ErrorCode.VAR_003);
         CatalogColor color = colorRepository.findByCodeIgnoreCase(normalizedCode)
                 .orElseThrow(() -> new NotFoundException(
                         "Không tìm thấy màu sắc với mã '" + normalizedCode + "' trong danh mục.",
@@ -105,7 +138,7 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
                 ));
         if (Boolean.TRUE.equals(color.getAmbiguous())) {
             throw new BadRequestException(
-                    "Màu '" + color.getName() + "' (" + color.getCode() + ") là nhóm màu mơ hồ, chỉ được chọn màu chuẩn để tạo biến thể tồn kho.",
+                    "Màu '" + color.getName() + "' (" + color.getCode() + ") là nhóm màu mơ hồ, chỉ được chọn màu chuẩn để tạo phân loại tồn kho.",
                     ErrorCode.VAR_003
             );
         }
@@ -113,7 +146,7 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
     }
 
     private CatalogSize resolveCanonicalSize(String rawSizeCode) {
-        String normalizedCode = normalizeRequiredCode(rawSizeCode, "Mã kích cỡ không được để trống.");
+        String normalizedCode = catalogMapper.requireUpperCode(rawSizeCode, "Mã kích cỡ không được để trống.", ErrorCode.VAR_003);
         CatalogSize size = sizeRepository.findByCodeIgnoreCase(normalizedCode)
                 .orElseThrow(() -> new NotFoundException(
                         "Không tìm thấy kích cỡ với mã '" + normalizedCode + "' trong danh mục.",
@@ -121,7 +154,7 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
                 ));
         if (Boolean.TRUE.equals(size.getAmbiguous())) {
             throw new BadRequestException(
-                    "Kích cỡ '" + size.getCode() + "' là kích cỡ mơ hồ, chỉ được chọn size chuẩn (S, M, L, XL, XXL, FREESIZE) để tạo biến thể.",
+                    "Kích cỡ '" + size.getCode() + "' là kích cỡ mơ hồ, chỉ được chọn size chuẩn (S, M, L, XL, XXL, FREESIZE) để tạo phân loại.",
                     ErrorCode.VAR_003
             );
         }
@@ -141,7 +174,8 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
             Product product,
             String variantSku,
             CatalogColor color,
-            CatalogSize size) {
+            CatalogSize size,
+            boolean createOnly) {
         Optional<ProductVariant> existingBySku = variantRepository.findByVariantSkuIgnoreCase(variantSku);
         Optional<ProductVariant> existingByCombo = variantRepository
                 .findByProduct_IdAndColorCodeIgnoreCaseAndSizeCodeIgnoreCase(
@@ -154,25 +188,32 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
             ProductVariant bySku = existingBySku.get();
             if (!Objects.equals(bySku.getProduct().getId(), product.getId())) {
                 throw new ConflictException(
-                        "Mã biến thể '" + variantSku + "' đã được sử dụng cho sản phẩm '" + bySku.getProduct().getSku() + "'.",
+                        "Mã phân loại '" + variantSku + "' đã được sử dụng cho sản phẩm '" + bySku.getProduct().getSku() + "'.",
                         ErrorCode.VAR_002
                 );
             }
             if (existingByCombo.isPresent() && !Objects.equals(existingByCombo.get().getId(), bySku.getId())) {
                 throw new ConflictException(
                         "Tổ hợp sản phẩm '" + product.getSku() + "' – màu '" + color.getName() + "' – size '" + size.getCode()
-                                + "' đã tồn tại ở biến thể '" + existingByCombo.get().getVariantSku() + "'.",
+                                + "' đã tồn tại ở phân loại '" + existingByCombo.get().getVariantSku() + "'.",
                         ErrorCode.VAR_002
                 );
+            }
+            if (createOnly) {
+                throwDuplicateOnCreate(bySku);
             }
             return bySku;
         }
 
         if (existingByCombo.isPresent()) {
+            ProductVariant byCombo = existingByCombo.get();
+            if (createOnly) {
+                throwDuplicateOnCreate(byCombo);
+            }
             throw new ConflictException(
                     "Tổ hợp sản phẩm '" + product.getSku() + "' – màu '" + color.getName() + "' – size '" + size.getCode()
-                            + "' đã tồn tại với mã biến thể '" + existingByCombo.get().getVariantSku()
-                            + "'. Vui lòng cập nhật biến thể này thay vì tạo trùng.",
+                            + "' đã tồn tại với mã phân loại '" + byCombo.getVariantSku()
+                            + "'. Vui lòng cập nhật phân loại này thay vì tạo trùng.",
                     ErrorCode.VAR_002
             );
         }
@@ -186,17 +227,18 @@ public class CatalogVariantServiceImpl implements CatalogVariantService {
                 .build();
     }
 
-    private String normalizeRequiredCode(String raw, String message) {
-        if (raw == null || raw.isBlank()) {
-            throw new BadRequestException(message, ErrorCode.VAR_003);
+    private void throwDuplicateOnCreate(ProductVariant existing) {
+        if (!Boolean.TRUE.equals(existing.getActive())) {
+            throw new ConflictException(
+                    "Phân loại '" + existing.getVariantSku()
+                            + "' hiện đang tạm ngưng bán. Bạn có muốn mở bán lại với thông tin vừa nhập không?",
+                    ErrorCode.VAR_004
+            );
         }
-        return raw.trim().toUpperCase(Locale.ROOT);
-    }
-
-    private String cleanOptionalUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            return null;
-        }
-        return rawUrl.trim();
+        throw new ConflictException(
+                "Phân loại '" + existing.getVariantSku()
+                        + "' hiện đang mở bán. Vui lòng dùng chức năng Sửa để cập nhật giá hoặc tồn kho.",
+                ErrorCode.VAR_002
+        );
     }
 }

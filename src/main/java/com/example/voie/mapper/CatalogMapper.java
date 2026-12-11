@@ -10,6 +10,8 @@ import com.example.voie.entity.dto.response.ColorResponse;
 import com.example.voie.entity.dto.response.ProductResponse;
 import com.example.voie.entity.dto.response.ProductVariantResponse;
 import com.example.voie.entity.dto.response.SizeResponse;
+import com.example.voie.exception.BadRequestException;
+import com.example.voie.exception.ErrorCode;
 import com.example.voie.utils.TextUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -175,6 +177,43 @@ public class CatalogMapper {
                 .imageUrl(variant.getImageUrl())
                 .active(Boolean.TRUE.equals(variant.getActive()))
                 .build();
+    }
+
+    public String requireUpperCode(String raw, String errorMessage, ErrorCode errorCode) {
+        String normalized = normalizeCodeOrNull(raw);
+        if (normalized == null) {
+            throw new BadRequestException(errorMessage, errorCode);
+        }
+        return normalized;
+    }
+
+    public String normalizeCodeOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw.trim().toUpperCase(Locale.ROOT);
+    }
+
+    public String requireCleanText(String raw, String errorMessage, ErrorCode errorCode) {
+        String cleaned = cleanOptionalText(raw);
+        if (cleaned == null) {
+            throw new BadRequestException(errorMessage, errorCode);
+        }
+        return cleaned;
+    }
+
+    public String cleanOptionalText(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return TextUtils.toNfc(raw).replaceAll("\\s+", " ").trim();
+    }
+
+    public String trimToNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw.trim();
     }
 
     private boolean containsNormalized(String candidate, String normalizedKeyword) {
