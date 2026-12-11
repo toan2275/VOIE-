@@ -199,7 +199,7 @@ class CatalogAndVariantIntegrationTests extends BaseIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error_code").value("COL_001"))
-                .andExpect(jsonPath("$.message", containsString("đang có biến thể")));
+                .andExpect(jsonPath("$.message", containsString("đang có phân loại")));
 
         // Unused color can be deleted
         mockMvc.perform(delete("/api/v1/catalog/colors/YELLOW")
@@ -234,10 +234,35 @@ class CatalogAndVariantIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.saved.sku").value("AK-04"));
 
-        // Delete seeded variant succeeds; deleting missing variant returns 404
+        // Soft-delete seeded variant succeeds (status becomes inactive) and missing variant returns 404
         mockMvc.perform(delete("/api/v1/catalog/variants/70000000-0000-0000-0000-000000000023")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk());
+
+        // Creating duplicate of a paused variant with create_only=true returns 409 VAR_004 instead of silently reactivating
+        Map<String, Object> pausedDuplicateReq = Map.of(
+                "product_sku", "BL-01",
+                "variant_sku", "BL-01-WHITE-L",
+                "color_code", "WHITE",
+                "size_code", "L",
+                "price_vnd", 125000,
+                "stock_quantity", 40,
+                "active", true,
+                "create_only", true
+        );
+        performPost("/api/v1/catalog/variants", pausedDuplicateReq, adminToken)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error_code").value("VAR_004"));
+
+        // Re-activating via PATCH /status succeeds
+        performPatch("/api/v1/catalog/variants/70000000-0000-0000-0000-000000000023/status?active=true", null, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.active").value(true));
+
+        // Creating duplicate of an active variant with create_only=true returns 409 VAR_002
+        performPost("/api/v1/catalog/variants", pausedDuplicateReq, adminToken)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error_code").value("VAR_002"));
 
         mockMvc.perform(delete("/api/v1/catalog/variants/non-existent-id")
                         .header("Authorization", "Bearer " + adminToken))
