@@ -2,6 +2,7 @@ package com.example.voie.integration;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -12,6 +13,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -37,7 +39,9 @@ class CatalogAndVariantIntegrationTests extends BaseIntegrationTest {
     @Test
     @DisplayName("GET /api/v1/catalog/products?keyword=ao phong finds AT-01..AT-04 regardless of accents")
     void searchProductsUnaccentedAliasMatchesShirtSkus() throws Exception {
-        performGet("/api/v1/catalog/products?keyword=ao%20phong")
+        mockMvc.perform(get("/api/v1/catalog/products")
+                        .param("keyword", "ao phong")
+                        .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.total_elements").value(4))
