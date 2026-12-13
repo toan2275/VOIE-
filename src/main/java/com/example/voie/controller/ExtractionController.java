@@ -1,10 +1,8 @@
 package com.example.voie.controller;
 
-import com.example.voie.entity.dto.request.CompareRequest;
 import com.example.voie.entity.dto.request.ExtractRequest;
 import com.example.voie.entity.dto.request.ExtractTurnsRequest;
 import com.example.voie.entity.dto.response.BaseResponse;
-import com.example.voie.entity.dto.response.CompareResponse;
 import com.example.voie.entity.dto.response.ExtractResponse;
 import com.example.voie.entity.dto.response.MultiTurnExtractResponse;
 import com.example.voie.entity.enums.RateLimitType;
@@ -43,12 +41,5 @@ public class ExtractionController {
     public ResponseEntity<BaseResponse<MultiTurnExtractResponse>> extractTurns(
             @Valid @RequestBody ExtractTurnsRequest request) {
         return ResponseEntity.ok(BaseResponse.success(extractionService.extractTurns(request)));
-    }
-
-    @PostMapping("/compare")
-    @PreAuthorize("hasAuthority('PERM_ORDER_EXTRACT')")
-    @Operation(summary = "Compare M1 Baseline Regex, M2 Perceptron BIO-NER, and M3 Hybrid NER side-by-side")
-    public ResponseEntity<BaseResponse<CompareResponse>> compareModels(@Valid @RequestBody CompareRequest request) {
-        return ResponseEntity.ok(BaseResponse.success(extractionService.compareModels(request)));
     }
 }
