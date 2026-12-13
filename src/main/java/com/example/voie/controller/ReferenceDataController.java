@@ -33,7 +33,7 @@ public class ReferenceDataController {
     }
 
     @GetMapping("/benchmarks")
-    @Operation(summary = "Get M1/M2/M3 experimental evaluation benchmarks on val/test_internal/test_independent")
+    @Operation(summary = "Get M3 Hybrid NER evaluation benchmarks on val/test_internal/test_independent")
     public ResponseEntity<BaseResponse<Map<String, Object>>> getBenchmarks() {
         return ResponseEntity.ok(BaseResponse.success(referenceDataService.getBenchmarks()));
     }
