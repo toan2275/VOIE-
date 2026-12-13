@@ -25,7 +25,7 @@ Toàn bộ API trả về wrapper chuẩn `BaseResponse<T>` (`success`, `error_c
 ## 2) Domain Module Skeletons (đã định hình hợp đồng REST API)
 
 - **Catalog & Variants**: `/api/v1/catalog/**`, `/api/v1/catalog/variants/**`
-- **Extraction & LLM & Reference**: `/api/v1/extract`, `/api/v1/extract-turns`, `/api/v1/compare`, `/api/v1/llm/**`, `/api/v1/samples`, `/api/v1/conversations`, `/api/v1/benchmarks`
+- **Extraction & LLM & Reference**: `/api/v1/extract`, `/api/v1/extract-turns`, `/api/v1/llm/**`, `/api/v1/samples`, `/api/v1/conversations`, `/api/v1/benchmarks`
 - **Draft Orders & Customers (CRM)**: `/api/v1/orders/**`, `/api/v1/customers/**`
 - **Sale Posts, Channels, Inbox & Webhook**: `/api/v1/posts/**`, `/api/v1/webhooks/facebook`, `/api/v1/channels/**`, `/api/v1/conversations-inbox/**`
 - **Users & RBAC Administration**: `/api/v1/users/**`, `/api/v1/rbac/**`

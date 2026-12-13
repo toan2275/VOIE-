@@ -21,7 +21,7 @@ public class HitlFeedbackServiceImpl implements HitlFeedbackService {
 
     @Override
     public PageResponse<HitlFeedbackResponse> getFeedbacks(Boolean exportedOnly, Pageable pageable) {
-        // TODO: Triển khai danh sách mẫu HITL feedback để xuất dataset huấn luyện lại M2/M3
+        // TODO: Triển khai danh sách mẫu HITL feedback để xuất dataset huấn luyện lại M3
         return PageResponse.of(pageable.getPageNumber(), pageable.getPageSize(), List.of());
     }
 
