@@ -4,7 +4,9 @@ import com.example.voie.entity.dto.request.UpsertCustomerRequest;
 import com.example.voie.entity.dto.response.BaseResponse;
 import com.example.voie.entity.dto.response.CustomerResponse;
 import com.example.voie.entity.dto.response.PageResponse;
+import com.example.voie.entity.enums.RateLimitType;
 import com.example.voie.service.CustomerService;
+import com.example.voie.utils.annotation.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -25,14 +27,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/customers")
 @RequiredArgsConstructor
-@Tag(name = "Customers CRM (Skeleton)", description = "Customer directory by phone number & order history")
+@Tag(name = "Customers CRM", description = "Customer directory by normalized phone number & order history")
+@RateLimit(key = "customers", limit = 60, duration = 60, type = RateLimitType.USER)
 public class CustomerController {
 
     private final CustomerService customerService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('PERM_ORDER_READ')")
-    @Operation(summary = "[Skeleton] Search customers by keyword or phone")
+    @Operation(summary = "Search CRM customers by keyword, code, or normalized phone")
     public BaseResponse<PageResponse<CustomerResponse>> getCustomers(
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") @Min(0) int page,
@@ -42,8 +45,8 @@ public class CustomerController {
 
     @PostMapping
     @PreAuthorize("hasAuthority('PERM_ORDER_CREATE')")
-    @Operation(summary = "[Skeleton] Create or update a customer profile")
+    @Operation(summary = "Create or update a CRM customer profile by normalized Vietnamese phone number")
     public BaseResponse<CustomerResponse> upsertCustomer(@Valid @RequestBody UpsertCustomerRequest request) {
-        return BaseResponse.success(customerService.upsertCustomer(request), "Đã tiếp nhận hồ sơ khách hàng (skeleton)");
+        return BaseResponse.success(customerService.upsertCustomer(request), "Lưu hồ sơ khách hàng CRM thành công");
     }
 }

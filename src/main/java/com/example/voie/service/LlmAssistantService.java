@@ -1,10 +1,13 @@
 package com.example.voie.service;
 
+import com.example.voie.entity.dto.request.AssistConversationRequest;
 import com.example.voie.entity.dto.request.LlmOptionsRequest;
 import com.example.voie.entity.dto.request.SuggestQuestionRequest;
+import com.example.voie.entity.dto.response.ConversationAiAssistResponse;
 import com.example.voie.entity.dto.response.FieldResultResponse;
 import com.example.voie.entity.dto.response.LlmPreprocessResponse;
 import com.example.voie.entity.dto.response.LlmStatusResponse;
+import com.example.voie.entity.dto.response.MultiTurnExtractResponse;
 import com.example.voie.entity.dto.response.SuggestQuestionResponse;
 import com.example.voie.entity.enums.CommentIntent;
 
@@ -42,7 +45,14 @@ public interface LlmAssistantService {
 
     LlmPreprocessResponse normalizeMixedSlang(String text, LlmOptionsRequest options);
 
+    LlmPreprocessResponse normalizeMixedSlang(String text, Boolean useLlm, LlmOptionsRequest options);
+
     SuggestQuestionResponse suggestCustomerQuestion(SuggestQuestionRequest request);
+
+    ConversationAiAssistResponse assistConversation(
+            AssistConversationRequest request,
+            MultiTurnExtractResponse m3Extraction
+    );
 
     CommentReplyGenerationResult generatePostCommentReply(CommentReplyContext context, LlmOptionsRequest options);
 }

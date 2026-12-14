@@ -8,6 +8,7 @@
     { "key": "baseUrl", "value": "http://localhost:8080" },
     { "key": "accessToken", "value": "" },
     { "key": "refreshToken", "value": "" },
+    { "key": "conversationId", "value": "" },
     { "key": "orderId", "value": "" }
   ],
   "item": [
@@ -141,6 +142,36 @@
           }
         },
         {
+          "name": "Normalize Teencode & Offset Map (M2)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"cho e aophong2c den szL ib gia bn dc 12 nguyen trai hn sdt 0912.345.678\",\n  \"use_llm\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/llm/normalize"
+          }
+        },
+        {
+          "name": "LLM Assist Conversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_name\": \"Nguyễn Văn A\",\n  \"use_llm\": false,\n  \"turns\": [\n    { \"id\": \"m1\", \"sender\": \"CUSTOMER\", \"text\": \"Shop có áo polo màu đen size L không?\" }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/llm/assist-conversation"
+          }
+        },
+        {
           "name": "Suggest Customer Question",
           "request": {
             "method": "POST",
@@ -153,6 +184,77 @@
               "raw": "{\n  \"field\": \"PHONE\",\n  \"status\": \"MISSING\",\n  \"customer_name\": \"Chị Lan\"\n}"
             },
             "url": "{{baseUrl}}/api/v1/llm/suggest-question"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pancake AI Workspace (Conversations + LLM + M3)",
+      "item": [
+        {
+          "name": "List Pancake Conversations",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/conversations-inbox?page=0&size=20"
+          }
+        },
+        {
+          "name": "Create Conversation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.id) {",
+                  "  pm.collectionVariables.set('conversationId', json.data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"PANCAKE\",\n  \"customer_name\": \"Hoàng Minh Anh\",\n  \"initial_message\": \"cho e aophong2c den szL ib gia bn dc 12 nguyen trai hn sdt 0912.345.678\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/conversations-inbox"
+          }
+        },
+        {
+          "name": "Append Customer or Staff Message",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sender_type\": \"CUSTOMER\",\n  \"message_text\": \"Lấy mình 2 chiếc giao về 12 Nguyễn Trãi, SĐT 0912345678\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/conversations-inbox/{{conversationId}}/messages"
+          }
+        },
+        {
+          "name": "Run Unified Pancake AI Assist (M3 + LLM)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"use_llm\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/conversations-inbox/{{conversationId}}/ai-assist"
           }
         }
       ]

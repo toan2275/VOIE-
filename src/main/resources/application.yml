@@ -135,7 +135,7 @@ app:
 
   gemini:
     api-key: ${GEMINI_API_KEY:}
-    model: ${GEMINI_MODEL:gemini-2.5-flash}
+    model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
     base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com/v1beta/models/}
     timeout-ms: ${GEMINI_TIMEOUT_MS:15000}
 
@@ -144,6 +144,11 @@ app:
     model: ${OPENAI_MODEL:gpt-4o-mini}
     base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
     timeout-ms: ${OPENAI_TIMEOUT_MS:15000}
+
+  llm:
+    max-input-chars: ${LLM_MAX_INPUT_CHARS:500}
+    cache-ttl-hours: ${LLM_CACHE_TTL_HOURS:24}
+    cache-enabled: ${LLM_CACHE_ENABLED:true}
 
   facebook:
     verify-token: ${FACEBOOK_VERIFY_TOKEN:}

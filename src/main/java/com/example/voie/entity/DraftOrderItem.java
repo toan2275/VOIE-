@@ -31,6 +31,9 @@ public class DraftOrderItem extends BaseEntity {
     @Column(name = "sku", length = 20)
     private String sku;
 
+    @Column(name = "variant_id", length = 36, columnDefinition = "char(36)")
+    private String variantId;
+
     @Column(name = "category_code", length = 20)
     private String categoryCode;
 
@@ -49,6 +52,9 @@ public class DraftOrderItem extends BaseEntity {
 
     @Column(name = "size", length = 20)
     private String size;
+
+    @Column(name = "unit_price_vnd")
+    private Integer unitPriceVnd;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "sku_status", nullable = false, length = 30)

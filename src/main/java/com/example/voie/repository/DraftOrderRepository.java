@@ -19,4 +19,8 @@ public interface DraftOrderRepository extends JpaRepository<DraftOrder, String> 
             ORDER BY o.createdAt DESC
             """)
     Page<DraftOrder> findByStatusFilter(@Param("status") OrderStatus status, Pageable pageable);
+
+    boolean existsByOrderCode(String orderCode);
+
+    long countByOrderCodeStartingWith(String prefix);
 }

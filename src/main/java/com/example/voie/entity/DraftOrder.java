@@ -65,6 +65,18 @@ public class DraftOrder extends BaseEntity {
     @Builder.Default
     private Boolean needsManualReview = true;
 
+    @Column(name = "total_amount_vnd")
+    private Integer totalAmountVnd;
+
+    @Column(name = "cancel_reason", length = 500)
+    private String cancelReason;
+
+    @Column(name = "cancelled_by", length = 50)
+    private String cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
     @Column(name = "reviewed_by", length = 50)
     private String reviewedBy;
 

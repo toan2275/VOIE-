@@ -18,6 +18,8 @@ public class TurnInputRequest {
 
     private String id;
 
+    private String sender;
+
     @NotBlank(message = "Text must not be blank")
     @Size(max = 4000)
     private String text;

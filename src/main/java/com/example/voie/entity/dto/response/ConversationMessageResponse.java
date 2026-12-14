@@ -21,5 +21,7 @@ public class ConversationMessageResponse {
     private String senderName;
     private String messageText;
     private String intent;
+    private String externalMessageId;
+    private Boolean isAiSuggested;
     private LocalDateTime sentAt;
 }

@@ -1,71 +1,486 @@
 package com.example.voie.service.impl;
 
+import com.example.voie.entity.CatalogColor;
+import com.example.voie.entity.CatalogSize;
+import com.example.voie.entity.ConversationSession;
 import com.example.voie.entity.DraftOrder;
+import com.example.voie.entity.DraftOrderItem;
+import com.example.voie.entity.OrderEvidenceSpan;
+import com.example.voie.entity.Product;
+import com.example.voie.entity.ProductVariant;
 import com.example.voie.entity.dto.request.CreateDraftOrderRequest;
+import com.example.voie.entity.dto.request.DraftOrderItemRequest;
+import com.example.voie.entity.dto.request.EvidenceSpanRequest;
 import com.example.voie.entity.dto.request.ReviewOrderRequest;
 import com.example.voie.entity.dto.response.DraftOrderResponse;
 import com.example.voie.entity.dto.response.PageResponse;
+import com.example.voie.entity.enums.ConversationStatus;
+import com.example.voie.entity.enums.FieldStatus;
 import com.example.voie.entity.enums.OrderStatus;
+import com.example.voie.exception.BadRequestException;
+import com.example.voie.exception.ErrorCode;
+import com.example.voie.exception.NotFoundException;
+import com.example.voie.mapper.DraftOrderMapper;
+import com.example.voie.repository.CatalogColorRepository;
+import com.example.voie.repository.CatalogSizeRepository;
+import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.DraftOrderRepository;
+import com.example.voie.repository.ProductRepository;
+import com.example.voie.repository.ProductVariantRepository;
+import com.example.voie.security.SecurityUtils;
+import com.example.voie.service.CustomerService;
 import com.example.voie.service.DraftOrderService;
+import com.example.voie.utils.TextUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class DraftOrderServiceImpl implements DraftOrderService {
 
     private final DraftOrderRepository draftOrderRepository;
+    private final ProductRepository productRepository;
+    private final ProductVariantRepository productVariantRepository;
+    private final CatalogColorRepository catalogColorRepository;
+    private final CatalogSizeRepository catalogSizeRepository;
+    private final ConversationSessionRepository conversationSessionRepository;
+    private final CustomerService customerService;
+    private final DraftOrderMapper draftOrderMapper;
 
     @Override
+    @Transactional
     public DraftOrderResponse createDraftOrder(CreateDraftOrderRequest request) {
-        // TODO: Triển khai tạo đơn hàng nháp kèm items và evidence spans
-        return DraftOrderResponse.builder()
-                .rawMessage(request.getRawMessage())
-                .customerName(request.getCustomerName())
-                .phone(request.getPhone())
-                .shippingAddress(request.getShippingAddress())
-                .status(OrderStatus.PENDING_REVIEW)
-                .items(List.of())
-                .evidenceSpans(List.of())
-                .build();
+        DraftOrder draftOrder = buildDraftOrderEntity(request);
+        DraftOrder saved = draftOrderRepository.save(draftOrder);
+        linkSourceConversation(request.getSourceConversationId(), saved);
+        return draftOrderMapper.toResponse(saved);
     }
 
     @Override
+    @Transactional
     public DraftOrder syncCommentDraftOrder(String existingOrderId, CreateDraftOrderRequest request) {
-        // TODO: Triển khai đồng bộ đơn hàng nháp từ chuỗi bình luận
+        DraftOrder order;
+        if (existingOrderId != null && !existingOrderId.isBlank()) {
+            order = draftOrderRepository.findById(existingOrderId)
+                    .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
+            order.setRawMessage(request.getRawMessage().trim());
+            order.setCustomerName(trimToNull(request.getCustomerName()));
+            order.setPhone(normalizePhoneOrNull(request.getPhone()));
+            order.setShippingAddress(trimToNull(request.getShippingAddress()));
+            order.setDeliveryTime(trimToNull(request.getDeliveryTime()));
+            order.setPriceNote(trimToNull(request.getPriceNote()));
+            order.setOrderNote(trimToNull(request.getOrderNote()));
+            if (isNonBlank(request.getExtractionEngine())) {
+                order.setExtractionEngine(request.getExtractionEngine().trim());
+            }
+            order.getItems().clear();
+            order.getEvidenceSpans().clear();
+            populateItemsAndValidation(order, request);
+        } else {
+            order = buildDraftOrderEntity(request);
+        }
+        return draftOrderRepository.save(order);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<DraftOrderResponse> getOrders(OrderStatus status, Pageable pageable) {
+        Page<DraftOrder> page = draftOrderRepository.findByStatusFilter(status, pageable);
+        List<DraftOrderResponse> content = page.getContent().stream()
+                .map(draftOrderMapper::toResponse)
+                .toList();
+        return PageResponse.from(page, content);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DraftOrderResponse getOrderById(String id) {
+        DraftOrder order = draftOrderRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
+        return draftOrderMapper.toResponse(order);
+    }
+
+    @Override
+    @Transactional
+    public DraftOrderResponse reviewOrder(String id, ReviewOrderRequest request) {
+        DraftOrder order = draftOrderRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
+
+        OrderStatus currentStatus = order.getStatus();
+        OrderStatus targetStatus = request.getStatus();
+        validateStatusTransition(currentStatus, targetStatus);
+
+        String actor = resolveActor();
+        LocalDateTime now = LocalDateTime.now();
+
+        if (targetStatus == OrderStatus.CONFIRMED) {
+            boolean outOfStockWarning = deductInventoryOnConfirm(order);
+            StringBuilder noteBuilder = new StringBuilder();
+            if (isNonBlank(order.getOrderNote())) {
+                noteBuilder.append(order.getOrderNote().trim());
+            }
+            if (isNonBlank(request.getNote())) {
+                if (!noteBuilder.isEmpty()) {
+                    noteBuilder.append(" | ");
+                }
+                noteBuilder.append(request.getNote().trim());
+            }
+            if (outOfStockWarning) {
+                if (!noteBuilder.isEmpty()) {
+                    noteBuilder.append(" | ");
+                }
+                noteBuilder.append("[OUT_OF_STOCK_WARNING] Có sản phẩm hết tồn kho khi chốt, cần báo khách chờ nhập.");
+            }
+            order.setOrderNote(noteBuilder.isEmpty() ? null : noteBuilder.toString());
+            order.setNeedsManualReview(false);
+            customerService.recordConfirmedOrderCustomer(
+                    order.getPhone(),
+                    order.getCustomerName(),
+                    order.getShippingAddress()
+            );
+        } else if (targetStatus == OrderStatus.CANCELLED) {
+            if (currentStatus == OrderStatus.CONFIRMED) {
+                restoreInventoryOnCancel(order);
+            }
+            order.setCancelReason(trimToNull(request.getNote()));
+            order.setCancelledBy(actor);
+            order.setCancelledAt(now);
+            order.setNeedsManualReview(false);
+            List<ConversationSession> linkedSessions = conversationSessionRepository.findByLinkedDraftOrder_Id(order.getId());
+            for (ConversationSession session : linkedSessions) {
+                if (session.getStatus() == ConversationStatus.CONVERTED_TO_ORDER) {
+                    session.setStatus(ConversationStatus.IN_PROGRESS);
+                    conversationSessionRepository.save(session);
+                }
+            }
+        } else if (targetStatus == OrderStatus.REJECTED) {
+            if (isNonBlank(request.getNote())) {
+                order.setOrderNote(request.getNote().trim());
+            }
+            order.setNeedsManualReview(false);
+        }
+
+        order.setStatus(targetStatus);
+        order.setReviewedBy(actor);
+        order.setReviewedAt(now);
+
+        DraftOrder saved = draftOrderRepository.save(order);
+        return draftOrderMapper.toResponse(saved);
+    }
+
+    private DraftOrder buildDraftOrderEntity(CreateDraftOrderRequest request) {
+        String normalizedPhone = normalizePhoneOrNull(request.getPhone());
+        DraftOrder order = DraftOrder.builder()
+                .orderCode(generateUniqueOrderCode())
+                .rawMessage(request.getRawMessage().trim())
+                .customerName(trimToNull(request.getCustomerName()))
+                .phone(normalizedPhone)
+                .shippingAddress(trimToNull(request.getShippingAddress()))
+                .deliveryTime(trimToNull(request.getDeliveryTime()))
+                .priceNote(trimToNull(request.getPriceNote()))
+                .orderNote(trimToNull(request.getOrderNote()))
+                .status(OrderStatus.PENDING_REVIEW)
+                .extractionEngine(isNonBlank(request.getExtractionEngine())
+                        ? request.getExtractionEngine().trim()
+                        : "M3_hybrid_ner_norm")
+                .needsManualReview(true)
+                .build();
+
+        populateItemsAndValidation(order, request);
+        return order;
+    }
+
+    private void populateItemsAndValidation(DraftOrder order, CreateDraftOrderRequest request) {
+        String rawMessage = request.getRawMessage();
+        int rawLength = rawMessage != null ? rawMessage.length() : 0;
+
+        if (request.getEvidenceSpans() != null) {
+            for (EvidenceSpanRequest spanReq : request.getEvidenceSpans()) {
+                if (spanReq.getStartOffset() == null || spanReq.getEndOffset() == null
+                        || spanReq.getStartOffset() < 0
+                        || spanReq.getEndOffset() <= spanReq.getStartOffset()
+                        || spanReq.getEndOffset() > rawLength) {
+                    throw new BadRequestException(ErrorCode.ORD_004);
+                }
+                order.addEvidenceSpan(OrderEvidenceSpan.builder()
+                        .label(spanReq.getLabel())
+                        .startOffset(spanReq.getStartOffset())
+                        .endOffset(spanReq.getEndOffset())
+                        .spanText(spanReq.getSpanText())
+                        .confidence(spanReq.getConfidence())
+                        .build());
+            }
+        }
+
+        int computedTotal = 0;
+        boolean hasPricedItem = false;
+        boolean hasReviewFlag = !TextUtils.isValidVnPhone(order.getPhone())
+                || order.getShippingAddress() == null
+                || order.getShippingAddress().trim().length() < 8;
+
+        for (DraftOrderItemRequest itemReq : request.getItems()) {
+            if (itemReq.getQuantity() != null && itemReq.getQuantity() <= 0) {
+                throw new BadRequestException(ErrorCode.ORD_003);
+            }
+
+            ResolvedCatalogSelection resolved = resolveCatalogSelection(itemReq);
+            String sku = isNonBlank(itemReq.getSku()) ? itemReq.getSku().trim() : resolved.sku();
+            String categoryCode = isNonBlank(itemReq.getCategoryCode())
+                    ? itemReq.getCategoryCode().trim()
+                    : resolved.categoryCode();
+            String variantId = isNonBlank(itemReq.getVariantId())
+                    ? itemReq.getVariantId().trim()
+                    : resolved.variantId();
+            Integer unitPriceVnd = itemReq.getUnitPriceVnd() != null
+                    ? itemReq.getUnitPriceVnd()
+                    : resolved.unitPriceVnd();
+
+            FieldStatus qtyStatus = itemReq.getQuantity() != null && itemReq.getQuantity() > 0
+                    ? FieldStatus.FOUND
+                    : FieldStatus.MISSING;
+            FieldStatus skuStatus = itemReq.getSkuStatus() != null
+                    ? itemReq.getSkuStatus()
+                    : (isNonBlank(sku) ? FieldStatus.FOUND : FieldStatus.MISSING);
+
+            if (skuStatus != FieldStatus.FOUND || qtyStatus != FieldStatus.FOUND || resolved.outOfStock()) {
+                hasReviewFlag = true;
+            }
+            if (itemReq.getQuantity() != null && itemReq.getQuantity() > 0 && unitPriceVnd != null) {
+                computedTotal += itemReq.getQuantity() * unitPriceVnd;
+                hasPricedItem = true;
+            }
+
+            order.addItem(DraftOrderItem.builder()
+                    .sku(sku)
+                    .variantId(variantId)
+                    .categoryCode(categoryCode)
+                    .rawProductText(itemReq.getRawProductText().trim())
+                    .quantity(itemReq.getQuantity())
+                    .quantityStatus(qtyStatus)
+                    .color(trimToNull(itemReq.getColor()))
+                    .size(trimToNull(itemReq.getSize()))
+                    .unitPriceVnd(unitPriceVnd)
+                    .skuStatus(skuStatus)
+                    .build());
+        }
+
+        order.setTotalAmountVnd(hasPricedItem ? computedTotal : null);
+        order.setNeedsManualReview(hasReviewFlag);
+    }
+
+    private ResolvedCatalogSelection resolveCatalogSelection(DraftOrderItemRequest itemReq) {
+        ProductVariant variant = null;
+        Product product = null;
+
+        if (isNonBlank(itemReq.getVariantId())) {
+            variant = productVariantRepository.findById(itemReq.getVariantId().trim()).orElse(null);
+            if (variant != null) {
+                product = variant.getProduct();
+            }
+        }
+        if (product == null && isNonBlank(itemReq.getSku())) {
+            product = productRepository.findBySkuWithCategory(itemReq.getSku().trim()).orElse(null);
+        }
+        if (variant == null && product != null && isNonBlank(itemReq.getColor()) && isNonBlank(itemReq.getSize())) {
+            String colorCode = resolveColorCode(itemReq.getColor().trim());
+            String sizeCode = resolveSizeCode(itemReq.getSize().trim());
+            if (colorCode != null && sizeCode != null) {
+                variant = productVariantRepository.findByProduct_IdAndColorCodeIgnoreCaseAndSizeCodeIgnoreCase(
+                        product.getId(),
+                        colorCode,
+                        sizeCode
+                ).orElse(null);
+            }
+        }
+
+        int qty = itemReq.getQuantity() != null ? itemReq.getQuantity() : 0;
+        boolean outOfStock = false;
+        if (variant != null) {
+            int stock = variant.getStockQuantity() != null ? variant.getStockQuantity() : 0;
+            outOfStock = !Boolean.TRUE.equals(variant.getActive()) || stock <= 0 || (qty > 0 && stock < qty);
+        }
+
+        return new ResolvedCatalogSelection(
+                product != null ? product.getSku() : null,
+                product != null && product.getCategory() != null ? product.getCategory().getCategoryCode() : null,
+                variant != null ? variant.getId() : null,
+                variant != null ? variant.getPriceVnd() : null,
+                outOfStock
+        );
+    }
+
+    private boolean deductInventoryOnConfirm(DraftOrder order) {
+        boolean outOfStockWarning = false;
+        for (DraftOrderItem item : order.getItems()) {
+            Optional<ProductVariant> variantOpt = findVariantForItem(item);
+            if (variantOpt.isEmpty()) {
+                continue;
+            }
+            ProductVariant variant = variantOpt.get();
+            int qty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 0;
+            int currentStock = variant.getStockQuantity() != null ? variant.getStockQuantity() : 0;
+            if (!Boolean.TRUE.equals(variant.getActive()) || currentStock <= 0 || currentStock < qty) {
+                outOfStockWarning = true;
+            }
+            if (qty > 0) {
+                variant.setStockQuantity(Math.max(0, currentStock - qty));
+                productVariantRepository.save(variant);
+            }
+        }
+        return outOfStockWarning;
+    }
+
+    private void restoreInventoryOnCancel(DraftOrder order) {
+        for (DraftOrderItem item : order.getItems()) {
+            Optional<ProductVariant> variantOpt = findVariantForItem(item);
+            if (variantOpt.isEmpty()) {
+                continue;
+            }
+            ProductVariant variant = variantOpt.get();
+            int qty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 0;
+            if (qty > 0) {
+                int currentStock = variant.getStockQuantity() != null ? variant.getStockQuantity() : 0;
+                variant.setStockQuantity(currentStock + qty);
+                productVariantRepository.save(variant);
+            }
+        }
+    }
+
+    private Optional<ProductVariant> findVariantForItem(DraftOrderItem item) {
+        if (isNonBlank(item.getVariantId())) {
+            Optional<ProductVariant> byId = productVariantRepository.findById(item.getVariantId());
+            if (byId.isPresent()) {
+                return byId;
+            }
+        }
+        if (isNonBlank(item.getSku()) && isNonBlank(item.getColor()) && isNonBlank(item.getSize())) {
+            Optional<Product> productOpt = productRepository.findBySkuWithCategory(item.getSku());
+            if (productOpt.isPresent()) {
+                String colorCode = resolveColorCode(item.getColor());
+                String sizeCode = resolveSizeCode(item.getSize());
+                if (colorCode != null && sizeCode != null) {
+                    return productVariantRepository.findByProduct_IdAndColorCodeIgnoreCaseAndSizeCodeIgnoreCase(
+                            productOpt.get().getId(),
+                            colorCode,
+                            sizeCode
+                    );
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private String resolveColorCode(String rawColor) {
+        if (!isNonBlank(rawColor)) {
+            return null;
+        }
+        Optional<CatalogColor> byCode = catalogColorRepository.findByCodeIgnoreCase(rawColor.trim());
+        if (byCode.isPresent()) {
+            return byCode.get().getCode();
+        }
+        String target = TextUtils.normalizeLookup(rawColor);
+        for (CatalogColor color : catalogColorRepository.findAll()) {
+            if (TextUtils.normalizeLookup(color.getName()).equals(target)
+                    || TextUtils.normalizeLookup(color.getCode()).equals(target)) {
+                return color.getCode();
+            }
+        }
         return null;
     }
 
-    @Override
-    public PageResponse<DraftOrderResponse> getOrders(OrderStatus status, Pageable pageable) {
-        // TODO: Triển khai lọc & phân trang đơn hàng nháp
-        return PageResponse.of(pageable.getPageNumber(), pageable.getPageSize(), List.of());
+    private String resolveSizeCode(String rawSize) {
+        if (!isNonBlank(rawSize)) {
+            return null;
+        }
+        String normalized = rawSize.trim().toUpperCase(Locale.ROOT);
+        if ("FREESIZE".equals(normalized) || "FREE SIZE".equals(normalized)) {
+            normalized = "FS";
+        }
+        Optional<CatalogSize> byCode = catalogSizeRepository.findByCodeIgnoreCase(normalized);
+        return byCode.map(CatalogSize::getCode).orElse(null);
     }
 
-    @Override
-    public DraftOrderResponse getOrderById(String id) {
-        // TODO: Triển khai chi tiết đơn hàng nháp theo ID
-        return DraftOrderResponse.builder()
-                .id(id)
-                .status(OrderStatus.PENDING_REVIEW)
-                .items(List.of())
-                .evidenceSpans(List.of())
-                .build();
+    private void linkSourceConversation(String sourceConversationId, DraftOrder savedOrder) {
+        if (!isNonBlank(sourceConversationId)) {
+            return;
+        }
+        ConversationSession session = conversationSessionRepository.findById(sourceConversationId.trim())
+                .orElseThrow(() -> new NotFoundException("Không tìm thấy phiên hội thoại nguồn", ErrorCode.COM_004));
+        session.setLinkedDraftOrder(savedOrder);
+        session.setStatus(ConversationStatus.CONVERTED_TO_ORDER);
+        session.setUnreadCount(0);
+        session.setLastMessageAt(LocalDateTime.now());
+        conversationSessionRepository.save(session);
     }
 
-    @Override
-    public DraftOrderResponse reviewOrder(String id, ReviewOrderRequest request) {
-        // TODO: Triển khai duyệt xác nhận / từ chối HITL có @Version
-        return DraftOrderResponse.builder()
-                .id(id)
-                .status(request.getStatus())
-                .orderNote(request.getNote())
-                .items(List.of())
-                .evidenceSpans(List.of())
-                .build();
+    private void validateStatusTransition(OrderStatus current, OrderStatus target) {
+        if (current == null || target == null || current == target) {
+            throw new BadRequestException(ErrorCode.ORD_002);
+        }
+        boolean allowed = switch (current) {
+            case PENDING_REVIEW -> target == OrderStatus.CONFIRMED
+                    || target == OrderStatus.REJECTED
+                    || target == OrderStatus.CANCELLED;
+            case CONFIRMED -> target == OrderStatus.CANCELLED;
+            case REJECTED, CANCELLED -> false;
+        };
+        if (!allowed) {
+            throw new BadRequestException(ErrorCode.ORD_002);
+        }
+    }
+
+    private String generateUniqueOrderCode() {
+        String datePart = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
+        String prefix = "VOIE-" + datePart + "-";
+        long seq = draftOrderRepository.countByOrderCodeStartingWith(prefix) + 1;
+        String candidate = prefix + String.format("%04d", seq);
+        if (!draftOrderRepository.existsByOrderCode(candidate)) {
+            return candidate;
+        }
+        return prefix + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
+    }
+
+    private String resolveActor() {
+        String username = SecurityUtils.getCurrentUsername();
+        return isNonBlank(username) ? username : "system";
+    }
+
+    private String normalizePhoneOrNull(String rawPhone) {
+        if (!isNonBlank(rawPhone)) {
+            return null;
+        }
+        String normalized = TextUtils.normalizePhone(rawPhone);
+        return normalized.isBlank() ? rawPhone.trim() : normalized;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private boolean isNonBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private record ResolvedCatalogSelection(
+            String sku,
+            String categoryCode,
+            String variantId,
+            Integer unitPriceVnd,
+            boolean outOfStock
+    ) {
     }
 }

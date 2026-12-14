@@ -29,6 +29,10 @@ public class DraftOrderResponse {
     private OrderStatus status;
     private String extractionEngine;
     private Boolean needsManualReview;
+    private Integer totalAmountVnd;
+    private String cancelReason;
+    private String cancelledBy;
+    private LocalDateTime cancelledAt;
     private String reviewedBy;
     private LocalDateTime reviewedAt;
     private LocalDateTime createdAt;
