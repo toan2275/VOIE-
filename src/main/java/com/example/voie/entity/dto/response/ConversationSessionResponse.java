@@ -1,6 +1,7 @@
 package com.example.voie.entity.dto.response;
 
 import com.example.voie.entity.enums.ConversationStatus;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import lombok.AllArgsConstructor;
@@ -15,15 +16,24 @@ import java.util.List;
 @Builder
 @AllArgsConstructor
 @NoArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public class ConversationSessionResponse {
     private String id;
     private String channel;
     private String externalThreadId;
+    private String customerId;
     private String customerName;
     private ConversationStatus status;
     private String assignedTo;
     private String linkedDraftOrderId;
+    private String linkedDraftOrderCode;
+    private Integer unreadCount;
+    private String lastMessagePreview;
+    private String aiSummary;
+    private String aiLastIntent;
+    private String aiSuggestedReply;
+    private String lastExtractedJson;
     private LocalDateTime lastMessageAt;
     private List<ConversationMessageResponse> messages;
 }

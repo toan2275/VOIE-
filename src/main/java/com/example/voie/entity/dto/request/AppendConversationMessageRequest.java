@@ -16,4 +16,5 @@ public class AppendConversationMessageRequest {
     @NotBlank
     private String messageText;
     private String intent;
+    private Boolean isAiSuggested;
 }

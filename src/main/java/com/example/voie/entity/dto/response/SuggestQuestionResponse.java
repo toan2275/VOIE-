@@ -8,6 +8,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -17,7 +19,11 @@ import lombok.NoArgsConstructor;
 public class SuggestQuestionResponse {
     private String field;
     private String status;
+    private String mode;
     private String question;
+    private Integer estimatedTotalVnd;
+    private Boolean outOfStock;
+    private List<String> stockWarnings;
     private String providerUsed;
     private String fallbackReason;
 }

@@ -55,4 +55,23 @@ public class ConversationSession extends BaseEntity {
 
     @Column(name = "last_message_at")
     private LocalDateTime lastMessageAt;
+
+    @Column(name = "unread_count", nullable = false)
+    @Builder.Default
+    private Integer unreadCount = 0;
+
+    @Column(name = "last_message_preview", length = 500)
+    private String lastMessagePreview;
+
+    @Column(name = "ai_summary", length = 2000)
+    private String aiSummary;
+
+    @Column(name = "ai_last_intent", length = 50)
+    private String aiLastIntent;
+
+    @Column(name = "ai_suggested_reply", length = 2000)
+    private String aiSuggestedReply;
+
+    @Column(name = "last_extracted_json", length = 4000)
+    private String lastExtractedJson;
 }
