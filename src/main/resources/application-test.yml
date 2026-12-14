@@ -50,6 +50,15 @@ app:
     issuer: voie-api-test
   rate-limit:
     enabled: false
+  gemini:
+    api-key: ""
+    model: gemini-3.5-flash-lite
+  openai:
+    api-key: ""
+    model: gpt-4o-mini
+  llm:
+    max-input-chars: 500
+    cache-enabled: false
   facebook:
     verify-token: voie_test_verify_token
     app-secret: ""

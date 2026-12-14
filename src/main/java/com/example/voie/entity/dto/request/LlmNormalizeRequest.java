@@ -20,5 +20,7 @@ public class LlmNormalizeRequest {
     @Size(max = 4000)
     private String text;
 
+    private Boolean useLlm;
+
     private LlmOptionsRequest llm;
 }

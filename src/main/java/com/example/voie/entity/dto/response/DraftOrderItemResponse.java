@@ -16,11 +16,13 @@ import lombok.NoArgsConstructor;
 public class DraftOrderItemResponse {
     private String id;
     private String sku;
+    private String variantId;
     private String categoryCode;
     private String rawProductText;
     private Integer quantity;
     private FieldStatus quantityStatus;
     private String color;
     private String size;
+    private Integer unitPriceVnd;
     private FieldStatus skuStatus;
 }

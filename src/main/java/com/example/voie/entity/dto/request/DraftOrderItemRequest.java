@@ -20,11 +20,19 @@ public class DraftOrderItemRequest {
     @Size(max = 20)
     private String sku;
 
+    @Size(max = 36)
+    private String variantId;
+
+    @Size(max = 20)
+    private String categoryCode;
+
     @NotBlank(message = "Raw product text must not be blank")
     @Size(max = 255)
     private String rawProductText;
 
     private Integer quantity;
+
+    private Integer unitPriceVnd;
 
     @Size(max = 50)
     private String color;

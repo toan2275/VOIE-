@@ -45,6 +45,9 @@ public class CreateDraftOrderRequest {
     @Size(max = 50)
     private String extractionEngine;
 
+    @Size(max = 36)
+    private String sourceConversationId;
+
     @Valid
     @NotEmpty(message = "Items must not be empty")
     private List<DraftOrderItemRequest> items;

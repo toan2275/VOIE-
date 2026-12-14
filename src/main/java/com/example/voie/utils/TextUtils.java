@@ -126,6 +126,24 @@ public final class TextUtils {
         return !Character.isLetterOrDigit(cp);
     }
 
+    public static String normalizePhone(String rawPhone) {
+        if (rawPhone == null) {
+            return "";
+        }
+        String digits = rawPhone.replaceAll("[^0-9+]", "");
+        if (digits.startsWith("+84")) {
+            digits = "0" + digits.substring(3);
+        } else if (digits.startsWith("84") && digits.length() >= 10) {
+            digits = "0" + digits.substring(2);
+        }
+        return digits;
+    }
+
+    public static boolean isValidVnPhone(String rawPhone) {
+        String normalized = normalizePhone(rawPhone);
+        return normalized.matches("^0[1-9][0-9]{7,9}$");
+    }
+
     public record Token(String text, int start, int end, String lower, String ascii) {
     }
 }

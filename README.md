@@ -1,24 +1,21 @@
-# VOIE Backend (Spring Boot Modular Skeleton + Auth Starter)
+# VOIE Backend (Spring Boot + Pancake AI + M3 Hybrid Extraction)
 
 ## Mô tả
-Backend Spring Boot cho **VOIE Portal**, tổ chức theo kiến trúc Layered Monolith chuẩn **WH-BE (WareHouseSystem-BE)** với phần **Authentication / RBAC / Health** hoạt động hoàn chỉnh và đầy đủ **14 nhóm module nghiệp vụ ở trạng thái khung (skeleton)** sẵn sàng phát triển tiếp:
+Backend Spring Boot cho **VOIE Portal**, tổ chức theo kiến trúc Layered Monolith chuẩn **WH-BE (WareHouseSystem-BE)**, với **VOIE – Pancake AI (`/workbench`)** là module trung tâm kết nối Hội thoại Pancake, Trợ lý LLM & CSKH, AI trích xuất M3 và Đơn hàng nháp HITL:
 
-- **Hoạt động thật**:
-  - Xác thực JWT Stateless + RBAC Permissions (`@PreAuthorize` + Redis Permission Cache)
-  - Đăng nhập (`/login`), Đăng xuất kèm thu hồi token Redis (`/logout` + `jwt:blacklist`), Làm mới token (`/refresh-token`), Đăng ký (`/register`), Đổi mật khẩu (`/change-password`), Kiểm tra quyền (`/my-permissions`, `/check-permission`)
-  - Rate Limiting phân tán (`RateLimitFilter` + Bucket4j + Redisson)
-  - Kiểm tra sức khỏe hệ thống (`/api/v1/health`)
-- **Module Skeleton đã định hình đủ lớp (Migration + Entity + Repository + DTO + Service + Controller)**:
-  - Extraction (`ExtractionController`), LLM Assistant (`LlmController`), Reference Data (`ReferenceDataController`)
-  - Catalog (`CatalogController`), Catalog Variants (`CatalogVariantController`)
-  - Draft Orders (`DraftOrderController`), Customers CRM (`CustomerController`)
-  - Sale Posts (`SalePostController`), Facebook Webhook (`FacebookWebhookController`), Channels (`ChannelConfigController`), Conversations Inbox (`ConversationController`)
-  - User Management (`UserController`), RBAC Matrix (`RbacController`)
-  - Operational Reports (`ReportController`), Audit Logs (`AuditLogController`), HITL Feedback (`HitlFeedbackController`)
+- **Các module hoạt động đầy đủ**:
+  - **Auth + RBAC + Rate Limiting**: JWT Stateless (`/login`, `/logout` kèm blacklist Redis, `/refresh-token`, `/register`, `/change-password`, `/my-permissions`, `@PreAuthorize`, Bucket4j + Redisson).
+  - **Catalog & Biến thể giá/tồn kho**: Quản lý danh mục áo (`CAT-AT`..`CAT-BL`), 20 SKU, màu sắc & size chuẩn/mơ hồ (`CatalogController`), phân loại biến thể, giá bán VNĐ & tồn kho (`CatalogVariantController`).
+  - **Pancake AI Workspace (`ConversationController`, `LlmController`, `ExtractionController`)**:
+    - Quản lý phiên hội thoại lưu DB (`/api/v1/conversations-inbox/**`) kèm tạo hội thoại demo, `unread_count`, và endpoint hợp nhất `POST /{id}/ai-assist`.
+    - **Trợ lý LLM & CSKH (`/api/v1/llm/**`)**: hiểu ý định khách hàng, tư vấn sản phẩm từ Catalog, tóm tắt hội thoại, gợi ý trả lời CSKH và chuẩn hóa teencode kèm Offset Alignment Map (`Gemini` / `OpenAI` / `offline_fallback` kèm `LlmOutputGuard` chống bịa SĐT). LLM chỉ hỗ trợ giao tiếp, không tự chốt/tạo đơn.
+    - **AI trích xuất M3 duy nhất (`M3_hybrid_ner_norm`)**: trích xuất 9 trường thực thể, tách đa biến thể, theo dõi đổi ý nhiều lượt (`override_history`), phát hiện hủy đơn (`CANCEL_INTENT`).
+  - **Đơn hàng nháp & Khách hàng CRM (`DraftOrderController`, `CustomerController`)**: Tạo đơn nháp liên kết hội thoại nguồn (`source_conversation_id`), duyệt `CONFIRMED`/`REJECTED`/`CANCELLED` kèm `@Version`, trừ/hoàn tồn biến thể an toàn, tự động cập nhật hồ sơ khách quen CRM.
+- **Các module khung mở rộng**: `SalePostController`, `FacebookWebhookController`, `ChannelConfigController`, `UserController`, `RbacController`, `ReportController`, `AuditLogController`, `HitlFeedbackController`.
 
 ## Công nghệ sử dụng
 - **Java 21** & **Spring Boot 3.5.9**
-- **MySQL 8.0** + **Flyway** (`V20261207_01..03`, `V20261208_01`) + **Spring Data JPA** (test dùng **H2 `MODE=MySQL`**)
+- **MySQL 8.0** + **Flyway** (`V20261207_01..03`, `V20261208_01`, `V20261209_01`, `V20261215_01`) + **Spring Data JPA** (`ddl-auto: validate`, test dùng **H2 `MODE=MySQL`**)
 - **Redis 7** + **Spring Session** + **Redisson** + **Bucket4j 8.3.0**
 - **Spring Security** + **JWT (`jjwt 0.11.5`, HS512)**
 - **SpringDoc OpenAPI 2.8.0** (Swagger UI) & **Actuator / Prometheus**
@@ -26,11 +23,10 @@ Backend Spring Boot cho **VOIE Portal**, tổ chức theo kiến trúc Layered M
 ## Cài đặt và chạy
 
 ### 1. Cấu hình môi trường
-Copy file `.env.example` thành `.env` (chú ý chỉnh `MYSQL_PORT=3307` nếu máy đang có MySQL khác ở cổng `3306`):
+Copy file `.env.example` thành `.env` (chú ý `MYSQL_PORT=3307` nếu máy đang có MySQL khác ở cổng `3306`; tùy chọn thêm `GEMINI_API_KEY` / `OPENAI_API_KEY` nếu muốn bật LLM ngoài — không có key hệ thống vẫn chạy 100% với `offline_fallback`):
 ```powershell
 copy .env.example .env
 ```
-`application.yml` đã cấu hình `spring.config.import: optional:file:.env[.properties]` nên Spring Boot tự đọc `.env` khi khởi chạy.
 
 ### 2. Khởi động MySQL & Redis bằng Docker Compose
 ```powershell
@@ -38,7 +34,7 @@ docker compose up -d
 docker compose ps
 ```
 
-### 3. Chạy kiểm thử (Auth, Security, RateLimit & Flyway Schema)
+### 3. Chạy kiểm thử (H2 in-memory `test` profile)
 ```powershell
 .\mvnw.cmd test
 ```
@@ -53,4 +49,4 @@ docker compose ps
 - **Swagger UI**: `http://localhost:8080/swagger-ui.html`
 - **Health**: `http://localhost:8080/api/v1/health`
 - **Tài khoản mẫu (`V20261207_02`)**: `admin / Admin@123` (`ADMIN`), `staff / Staff@123` (`USER`) — chi tiết tại [docs/RBAC_TEST_ACCOUNTS.md](docs/RBAC_TEST_ACCOUNTS.md)
-- Kiến trúc tổng quan: [docs/00-system-overview.md](docs/00-system-overview.md), [docs/01-module-map.md](docs/01-module-map.md), [docs/02-api-inventory.md](docs/02-api-inventory.md)
+- Kiến trúc & Database: [docs/00-system-overview.md](docs/00-system-overview.md), [docs/01-module-map.md](docs/01-module-map.md), [docs/02-api-inventory.md](docs/02-api-inventory.md), [docs/14-database-schema-documentation.md](docs/14-database-schema-documentation.md)

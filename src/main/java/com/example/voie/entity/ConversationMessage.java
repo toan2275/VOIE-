@@ -44,6 +44,13 @@ public class ConversationMessage extends BaseEntity {
     @Column(name = "intent", length = 40)
     private String intent;
 
+    @Column(name = "external_message_id", length = 120)
+    private String externalMessageId;
+
+    @Column(name = "is_ai_suggested", nullable = false)
+    @Builder.Default
+    private Boolean isAiSuggested = false;
+
     @Column(name = "sent_at", nullable = false)
     @Builder.Default
     private LocalDateTime sentAt = LocalDateTime.now();
