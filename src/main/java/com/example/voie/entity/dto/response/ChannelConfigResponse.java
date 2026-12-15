@@ -20,6 +20,12 @@ public class ChannelConfigResponse {
     private PostPlatform platform;
     private String pageId;
     private String pageName;
+    /**
+     * Masked access token (e.g. EAAG...****7890) — plaintext token is never exposed in API responses (BR-10.4).
+     */
+    private String accessToken;
+    private boolean hasAccessToken;
+    private String verifyToken;
     private Boolean webhookEnabled;
     private String status;
     private LocalDateTime lastSyncAt;

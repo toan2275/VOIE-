@@ -1,87 +1,398 @@
 package com.example.voie.service.impl;
 
+import com.example.voie.entity.CatalogColor;
+import com.example.voie.entity.CatalogSize;
+import com.example.voie.entity.ChannelConfig;
+import com.example.voie.entity.DraftOrder;
+import com.example.voie.entity.DraftOrderItem;
+import com.example.voie.entity.OrderEvidenceSpan;
+import com.example.voie.entity.PostComment;
+import com.example.voie.entity.Product;
+import com.example.voie.entity.ProductVariant;
 import com.example.voie.entity.SalePost;
 import com.example.voie.entity.dto.request.ApproveCommentReplyRequest;
+import com.example.voie.entity.dto.request.CreateDraftOrderRequest;
 import com.example.voie.entity.dto.request.CreatePostCommentRequest;
 import com.example.voie.entity.dto.request.CreateSalePostRequest;
+import com.example.voie.entity.dto.request.DraftOrderItemRequest;
+import com.example.voie.entity.dto.request.EvidenceSpanRequest;
+import com.example.voie.entity.dto.request.ExtractRequest;
 import com.example.voie.entity.dto.request.LlmOptionsRequest;
+import com.example.voie.entity.dto.request.OpenShopInboxRequest;
 import com.example.voie.entity.dto.request.RegenerateCommentReplyRequest;
+import com.example.voie.entity.dto.request.SendShopInboxMessageRequest;
 import com.example.voie.entity.dto.request.UpdateSalePostRequest;
+import com.example.voie.entity.dto.response.ChannelStatusSummaryResponse;
+import com.example.voie.entity.dto.response.ConversationSessionResponse;
+import com.example.voie.entity.dto.response.ExtractResponse;
+import com.example.voie.entity.dto.response.FieldResultResponse;
+import com.example.voie.entity.dto.response.LineOrderItemResponse;
+import com.example.voie.entity.dto.response.LlmStatusResponse;
 import com.example.voie.entity.dto.response.PageResponse;
 import com.example.voie.entity.dto.response.PostCommentResponse;
+import com.example.voie.entity.dto.response.PublicPostCommentResponse;
 import com.example.voie.entity.dto.response.SalePostResponse;
+import com.example.voie.entity.dto.response.ShopInboxSessionResponse;
+import com.example.voie.entity.dto.response.SpanItemResponse;
 import com.example.voie.entity.enums.CommentIntent;
 import com.example.voie.entity.enums.CommentReplyStatus;
+import com.example.voie.entity.enums.EntityLabel;
+import com.example.voie.entity.enums.ExtractionMethod;
+import com.example.voie.entity.enums.FieldStatus;
+import com.example.voie.entity.enums.OrderStatus;
 import com.example.voie.entity.enums.PostPlatform;
 import com.example.voie.entity.enums.PostStatus;
+import com.example.voie.entity.enums.SpanSourceMode;
+import com.example.voie.exception.BadRequestException;
+import com.example.voie.exception.ConflictException;
+import com.example.voie.exception.ErrorCode;
+import com.example.voie.exception.NotFoundException;
+import com.example.voie.mapper.SalePostCommentMapper;
+import com.example.voie.repository.CatalogColorRepository;
+import com.example.voie.repository.CatalogSizeRepository;
+import com.example.voie.repository.ChannelConfigRepository;
 import com.example.voie.repository.PostCommentRepository;
+import com.example.voie.repository.ProductRepository;
+import com.example.voie.repository.ProductVariantRepository;
 import com.example.voie.repository.SalePostRepository;
+import com.example.voie.service.ConversationService;
+import com.example.voie.service.DraftOrderService;
+import com.example.voie.service.ExtractionService;
+import com.example.voie.service.FacebookGraphService;
+import com.example.voie.service.LlmAssistantService;
 import com.example.voie.service.SalePostService;
+import com.example.voie.utils.TextUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class SalePostServiceImpl implements SalePostService {
+
+    private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final List<CommentReplyStatus> PENDING_WORK_STATUSES = List.of(
+            CommentReplyStatus.PENDING,
+            CommentReplyStatus.DRAFT_GENERATED,
+            CommentReplyStatus.FAILED
+    );
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int MAX_RAW_MESSAGE_LEN = 4000;
+    private static final Pattern NON_SHIRT_QUAN_PATTERN = Pattern.compile("\\bquan(?!\\s+(tam|trong))\\b");
+    private static final Pattern PHONE_CANDIDATE_PATTERN = Pattern.compile("(?:\\+?84|0)[\\d.\\-\\s]{8,13}\\d");
+
+    private static final List<String> NON_SHIRT_CUES = List.of(
+            "quan bo", "quan jean", "quan jeans", "quan tay", "quan au", "quan short",
+            "quan jogger", "quan kaki", "quan dui", "vay", "chan vay", "dam",
+            "giay", "dep", "tui xach", "balo", "that lung", "kinh mat", "dong ho",
+            "mu luoi trai", "my pham"
+    );
+
+    private static final List<String> SHIRT_CUES = List.of(
+            "ao", "thun", "phong", "polo", "so mi", "somi", "hoodie",
+            "sweater", "khoac", "jacket", "ba lo", "tank", "cardigan", "blazer"
+    );
+
+    private static final List<String> ORDER_ACTION_CUES = List.of(
+            "lay", "dat", "mua", "chot", "gui hang", "giao hang", "giao ve", "ship ve",
+            "ship cho", "len don", "book", "order", "cho e", "cho em", "cho a", "cho anh",
+            "cho c", "cho chi", "cho minh", "cho toi", "cho shop", "gui e", "gui em"
+    );
+
+    private static final List<String> INQUIRY_SKIP_CHO_CUES = List.of(
+            "cho em hoi", "cho e hoi", "cho minh hoi", "cho toi hoi", "cho anh hoi", "cho chi hoi", "cho hoi"
+    );
+
+    private static final List<String> SHIPPING_INQUIRY_CUES = List.of(
+            "freeship", "free ship", "phi ship", "gia ship", "ship bn", "ship bao nhieu", "tien ship"
+    );
+
+    private static final List<String> PRODUCT_INQUIRY_CUES = List.of(
+            "gia", "bao nhieu", "bn", "con mau", "mau gi", "co mau", "con size",
+            "size gi", "co size", "chat lieu", "vai", "mac vua", "chieu cao",
+            "can nang", "tu van", "con hang", "con khong", "con ko", "con k", "nhieu tien"
+    );
 
     private final SalePostRepository salePostRepository;
     private final PostCommentRepository postCommentRepository;
+    private final ChannelConfigRepository channelConfigRepository;
+    private final ProductRepository productRepository;
+    private final ProductVariantRepository productVariantRepository;
+    private final CatalogColorRepository catalogColorRepository;
+    private final CatalogSizeRepository catalogSizeRepository;
+    private final ExtractionService extractionService;
+    private final DraftOrderService draftOrderService;
+    private final ConversationService conversationService;
+    private final LlmAssistantService llmAssistantService;
+    private final FacebookGraphService facebookGraphService;
+    private final SalePostCommentMapper salePostCommentMapper;
+    private final ObjectMapper objectMapper;
 
     @Override
+    @Transactional
     public SalePostResponse createPost(CreateSalePostRequest request) {
-        // TODO: Triển khai tạo bài đăng bán áo trong DB
-        return SalePostResponse.builder()
-                .postCode(request.getPostCode())
-                .title(request.getTitle())
-                .content(request.getContent())
-                .platform(request.getPlatform() != null ? request.getPlatform() : PostPlatform.INTERNAL)
-                .status(request.getStatus() != null ? request.getStatus() : PostStatus.PUBLISHED)
+        String postCode = trimToNull(request.getPostCode());
+        if (postCode != null) {
+            postCode = postCode.toUpperCase(Locale.ROOT);
+            if (salePostRepository.existsByPostCode(postCode)) {
+                throw new ConflictException(ErrorCode.POST_002);
+            }
+        } else {
+            postCode = generateUniquePostCode();
+        }
+
+        String externalPostId = trimToNull(request.getExternalPostId());
+        PostPlatform effectivePlatform = request.getPlatform() != null ? request.getPlatform() : PostPlatform.INTERNAL;
+        PostStatus effectiveStatus = request.getStatus() != null ? request.getStatus() : PostStatus.PUBLISHED;
+
+        if (Boolean.TRUE.equals(request.getPublishToFacebook())) {
+            externalPostId = publishNewPostToFacebook(
+                    effectivePlatform,
+                    effectiveStatus,
+                    externalPostId,
+                    request.getTitle(),
+                    request.getContent(),
+                    request.getPriceVnd()
+            );
+        }
+
+        if (externalPostId != null && salePostRepository.existsByExternalPostId(externalPostId)) {
+            throw new ConflictException(ErrorCode.POST_002);
+        }
+
+        Product product = resolveOptionalProduct(request.getProductSku());
+
+        SalePost entity = SalePost.builder()
+                .postCode(postCode)
+                .externalPostId(externalPostId)
+                .platform(effectivePlatform)
+                .product(product)
+                .title(request.getTitle().trim())
+                .content(request.getContent().trim())
+                .priceVnd(request.getPriceVnd())
+                .autoReplyEnabled(request.getAutoReplyEnabled() != null ? request.getAutoReplyEnabled() : Boolean.TRUE)
+                .autoCreateOrderEnabled(
+                        request.getAutoCreateOrderEnabled() != null ? request.getAutoCreateOrderEnabled() : Boolean.TRUE)
+                .status(effectiveStatus)
+                .build();
+
+        SalePost saved = salePostRepository.save(entity);
+        return salePostCommentMapper.toPostResponse(saved, 0L);
+    }
+
+    @Override
+    @Transactional
+    public void deletePost(String id) {
+        if (!salePostRepository.existsById(id)) {
+            throw new NotFoundException(ErrorCode.POST_001);
+        }
+        postCommentRepository.clearParentLinksBySalePostId(id);
+        postCommentRepository.deleteAllBySalePostId(id);
+        SalePost post = salePostRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.POST_001));
+        salePostRepository.delete(post);
+        salePostRepository.flush();
+    }
+
+    @Override
+    @Transactional
+    public SalePostResponse updatePost(String id, UpdateSalePostRequest request) {
+        SalePost post = salePostRepository.findByIdWithProduct(id)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.POST_001));
+
+        if (request.getExternalPostId() != null) {
+            String extId = trimToNull(request.getExternalPostId());
+            if (extId != null && !extId.equals(post.getExternalPostId())
+                    && salePostRepository.existsByExternalPostId(extId)) {
+                throw new ConflictException(ErrorCode.POST_002);
+            }
+            post.setExternalPostId(extId);
+        }
+        if (request.getPlatform() != null) {
+            post.setPlatform(request.getPlatform());
+        }
+        if (request.getProductSku() != null) {
+            post.setProduct(resolveOptionalProduct(request.getProductSku()));
+        }
+        if (isNonBlank(request.getTitle())) {
+            post.setTitle(request.getTitle().trim());
+        }
+        if (isNonBlank(request.getContent())) {
+            post.setContent(request.getContent().trim());
+        }
+        if (request.getPriceVnd() != null) {
+            post.setPriceVnd(request.getPriceVnd());
+        }
+        if (request.getAutoReplyEnabled() != null) {
+            post.setAutoReplyEnabled(request.getAutoReplyEnabled());
+        }
+        if (request.getAutoCreateOrderEnabled() != null) {
+            post.setAutoCreateOrderEnabled(request.getAutoCreateOrderEnabled());
+        }
+        if (request.getStatus() != null) {
+            post.setStatus(request.getStatus());
+        }
+
+        SalePost saved = salePostRepository.save(post);
+        String idSaved = saved.getId();
+        return salePostCommentMapper.toPostResponse(
+                saved,
+                postCommentRepository.countBySalePostId(idSaved),
+                postCommentRepository.countPendingBySalePostId(idSaved, PENDING_WORK_STATUSES),
+                postCommentRepository.countOrderCommentsBySalePostId(idSaved)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<SalePostResponse> getPosts(PostStatus status, PostPlatform platform, Pageable pageable) {
+        return getPosts(status, platform, null, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<SalePostResponse> getPosts(
+            PostStatus status,
+            PostPlatform platform,
+            String queueFilter,
+            Pageable pageable) {
+        String normalizedQueue = isNonBlank(queueFilter) ? queueFilter.trim().toUpperCase(Locale.ROOT) : null;
+        Page<SalePost> page = salePostRepository.findFilteredWithQueue(
+                status, platform, normalizedQueue, PENDING_WORK_STATUSES, pageable);
+        List<String> postIds = page.getContent().stream().map(SalePost::getId).toList();
+        Map<String, Long> countMap = toCountMap(postCommentRepository.countBySalePostIds(postIds));
+        Map<String, Long> pendingMap = toCountMap(
+                postIds.isEmpty() ? Collections.emptyList()
+                        : postCommentRepository.countPendingBySalePostIds(postIds, PENDING_WORK_STATUSES)
+        );
+        Map<String, Long> orderMap = toCountMap(
+                postIds.isEmpty() ? Collections.emptyList()
+                        : postCommentRepository.countOrderCommentsBySalePostIds(postIds)
+        );
+        List<SalePostResponse> content = page.getContent().stream()
+                .map(post -> salePostCommentMapper.toPostResponse(
+                        post,
+                        countMap.getOrDefault(post.getId(), 0L),
+                        pendingMap.getOrDefault(post.getId(), 0L),
+                        orderMap.getOrDefault(post.getId(), 0L)))
+                .toList();
+        return PageResponse.from(page, content);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ChannelStatusSummaryResponse getChannelStatusSummary() {
+        List<ChannelConfig> channels = channelConfigRepository.findAll();
+        List<String> connectedPages = new ArrayList<>();
+        int webhookEnabledCount = 0;
+        for (ChannelConfig ch : channels) {
+            if (Boolean.TRUE.equals(ch.getWebhookEnabled())) {
+                webhookEnabledCount++;
+            }
+            boolean hasToken = isNonBlank(ch.getAccessToken());
+            boolean connected = ch.getPlatform() != PostPlatform.INTERNAL
+                    && hasToken
+                    && Boolean.TRUE.equals(ch.getWebhookEnabled());
+            if (connected) {
+                connectedPages.add(ch.getPageName());
+            }
+        }
+        return ChannelStatusSummaryResponse.builder()
+                .facebookConnected(!connectedPages.isEmpty() || facebookGraphService.isConfiguredForSending())
+                .connectedChannelCount(connectedPages.size())
+                .webhookEnabledCount(webhookEnabledCount)
+                .connectedPageNames(connectedPages)
                 .build();
     }
 
     @Override
-    public SalePostResponse updatePost(String id, UpdateSalePostRequest request) {
-        // TODO: Triển khai cập nhật bài đăng bán áo
-        return SalePostResponse.builder().id(id).title(request.getTitle()).build();
-    }
-
-    @Override
-    public PageResponse<SalePostResponse> getPosts(PostStatus status, PostPlatform platform, Pageable pageable) {
-        // TODO: Triển khai danh sách bài đăng phân trang
-        return PageResponse.of(pageable.getPageNumber(), pageable.getPageSize(), List.of());
-    }
-
-    @Override
+    @Transactional(readOnly = true)
     public SalePostResponse getPostById(String id) {
-        // TODO: Triển khai chi tiết bài đăng bán áo
-        return SalePostResponse.builder().id(id).build();
+        SalePost post = salePostRepository.findByIdWithProduct(id)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.POST_001));
+        return salePostCommentMapper.toPostResponse(
+                post,
+                postCommentRepository.countBySalePostId(id),
+                postCommentRepository.countPendingBySalePostId(id, PENDING_WORK_STATUSES),
+                postCommentRepository.countOrderCommentsBySalePostId(id)
+        );
     }
 
     @Override
+    @Transactional(readOnly = true)
     public PageResponse<PostCommentResponse> getCommentsByPostId(
             String postId,
             CommentReplyStatus replyStatus,
             CommentIntent intent,
             Pageable pageable) {
-        // TODO: Triển khai lấy danh sách bình luận và phản hồi AI dưới bài đăng
-        return PageResponse.of(pageable.getPageNumber(), pageable.getPageSize(), List.of());
+        if (!salePostRepository.existsById(postId)) {
+            throw new NotFoundException(ErrorCode.POST_001);
+        }
+        Page<PostComment> page = postCommentRepository.findBySalePostIdFiltered(postId, replyStatus, intent, pageable);
+        List<PostCommentResponse> content = page.getContent().stream()
+                .map(salePostCommentMapper::toCommentResponse)
+                .toList();
+        return PageResponse.from(page, content);
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public PageResponse<PublicPostCommentResponse> getPublicCommentsByPostId(String postId, Pageable pageable) {
+        SalePost post = salePostRepository.findByIdWithProduct(postId)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.POST_001));
+        if (post.getStatus() != PostStatus.PUBLISHED) {
+            throw new NotFoundException(ErrorCode.POST_001);
+        }
+        Page<PostComment> page = postCommentRepository.findBySalePostIdFiltered(postId, null, null, pageable);
+        List<PublicPostCommentResponse> content = page.getContent().stream()
+                .map(salePostCommentMapper::toPublicCommentResponse)
+                .toList();
+        return PageResponse.from(page, content);
+    }
+
+    @Override
+    @Transactional
     public PostCommentResponse createCustomerComment(String postId, CreatePostCommentRequest request) {
-        // TODO: Triển khai xử lý bình luận khách hàng + sinh phản hồi AI + tạo đơn nháp
-        return PostCommentResponse.builder()
-                .salePostId(postId)
-                .authorName(request.getAuthorName())
-                .commentText(request.getCommentText())
-                .replyStatus(CommentReplyStatus.PENDING)
-                .build();
+        SalePost post = salePostRepository.findByIdWithProduct(postId)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.POST_001));
+        if (post.getStatus() != PostStatus.PUBLISHED) {
+            throw new BadRequestException(ErrorCode.CMT_004);
+        }
+        return processIncomingComment(
+                post,
+                request.getParentCommentId(),
+                null,
+                PostPlatform.INTERNAL,
+                request.getAuthorName(),
+                null,
+                request.getCommentText(),
+                request.isUseLlm(),
+                null
+        );
     }
 
     @Override
+    @Transactional
     public PostCommentResponse processIncomingComment(
             SalePost post,
             String parentCommentId,
@@ -92,31 +403,1197 @@ public class SalePostServiceImpl implements SalePostService {
             String commentText,
             boolean useLlm,
             LlmOptionsRequest llmOptions) {
-        // TODO: Triển khai pipeline xử lý bình luận từ webhook
-        return PostCommentResponse.builder()
-                .authorName(authorName)
-                .commentText(commentText)
-                .replyStatus(CommentReplyStatus.PENDING)
+        PostComment parentComment = null;
+        if (isNonBlank(parentCommentId)) {
+            parentComment = postCommentRepository.findWithDetailsById(parentCommentId.trim())
+                    .orElseThrow(() -> new NotFoundException(ErrorCode.CMT_001));
+            if (!parentComment.getSalePost().getId().equals(post.getId())) {
+                throw new BadRequestException(ErrorCode.CMT_002);
+            }
+        }
+
+        String cleanComment = commentText != null ? commentText.trim() : "";
+        String cleanAuthor = isNonBlank(authorName) ? authorName.trim() : "Khách hàng";
+        String cleanExternalAuthorId = trimToNull(authorExternalId);
+        PostPlatform effectivePlatform = platform != null ? platform : PostPlatform.INTERNAL;
+
+        LlmOptionsRequest effectiveLlm = resolveEffectiveLlmOptions(useLlm, llmOptions);
+        ExtractResponse extract = runM3Extraction(cleanComment, effectiveLlm);
+        CommentIntent intent = classifyCommentIntent(cleanComment, extract, parentComment);
+
+        Map<String, FieldResultResponse> fieldsForContext = buildFieldsWithPostInheritance(post, intent, extract);
+        DraftOrder draftOrder = null;
+        if (intent == CommentIntent.ORDER_INTENT && Boolean.TRUE.equals(post.getAutoCreateOrderEnabled())) {
+            draftOrder = createOrMergeDraftOrder(
+                    post,
+                    parentComment,
+                    cleanAuthor,
+                    cleanExternalAuthorId,
+                    cleanComment,
+                    extract
+            );
+        }
+
+        PostComment comment = PostComment.builder()
+                .salePost(post)
+                .parentComment(parentComment)
+                .draftOrder(draftOrder)
+                .externalCommentId(trimToNull(externalCommentId))
+                .platform(effectivePlatform)
+                .authorName(cleanAuthor)
+                .authorExternalId(cleanExternalAuthorId)
+                .commentText(cleanComment)
+                .intent(intent)
                 .build();
+
+        populateAiReplyAndSummary(comment, post, extract, fieldsForContext, draftOrder, effectiveLlm);
+        PostComment saved = postCommentRepository.save(comment);
+        return salePostCommentMapper.toCommentResponse(saved);
     }
 
     @Override
-    public PostCommentResponse approveAndSendReply(String postId, String commentId, ApproveCommentReplyRequest request) {
-        // TODO: Triển khai duyệt câu trả lời AI & gửi Graph API
-        return PostCommentResponse.builder()
-                .id(commentId)
-                .salePostId(postId)
-                .replyStatus(CommentReplyStatus.REPLIED)
-                .build();
+    @Transactional
+    public PostCommentResponse approveAndSendReply(
+            String postId,
+            String commentId,
+            ApproveCommentReplyRequest request) {
+        PostComment comment = loadCommentForPost(postId, commentId);
+
+        String overrideReply = request != null ? trimToNull(request.getReplyText()) : null;
+        String finalReply = overrideReply != null ? overrideReply : trimToNull(comment.getAiReplyText());
+        if (finalReply == null) {
+            throw new BadRequestException(ErrorCode.CMT_003);
+        }
+
+        comment.setAiReplyText(finalReply);
+        if (comment.getPlatform() == PostPlatform.INTERNAL) {
+            comment.setReplyStatus(CommentReplyStatus.REPLIED);
+            comment.setRepliedAt(LocalDateTime.now());
+        } else {
+            try {
+                String fbReplyId = facebookGraphService.replyToComment(comment.getExternalCommentId(), finalReply);
+                comment.setFbReplyCommentId(trimToNull(fbReplyId));
+                comment.setReplyStatus(CommentReplyStatus.REPLIED);
+                comment.setRepliedAt(LocalDateTime.now());
+            } catch (Exception ex) {
+                log.warn("Failed sending reply to Facebook Graph API for comment {}: {}", commentId, ex.getMessage());
+                comment.setReplyStatus(CommentReplyStatus.FAILED);
+                comment.setAiConfidenceNote(appendNote(
+                        comment.getAiConfidenceNote(),
+                        "Gửi Graph API thất bại: " + ex.getMessage()
+                ));
+            }
+        }
+
+        PostComment saved = postCommentRepository.save(comment);
+        if (saved.getReplyStatus() == CommentReplyStatus.REPLIED) {
+            conversationService.syncCommentReplyToConversation(saved, finalReply);
+        }
+        return salePostCommentMapper.toCommentResponse(saved);
     }
 
     @Override
-    public PostCommentResponse regenerateReply(String postId, String commentId, RegenerateCommentReplyRequest request) {
-        // TODO: Triển khai tái tạo phản hồi AI cho bình luận
-        return PostCommentResponse.builder()
-                .id(commentId)
-                .salePostId(postId)
-                .replyStatus(CommentReplyStatus.PENDING)
+    @Transactional
+    public PostCommentResponse regenerateReply(
+            String postId,
+            String commentId,
+            RegenerateCommentReplyRequest request) {
+        PostComment comment = loadCommentForPost(postId, commentId);
+        SalePost post = comment.getSalePost();
+
+        boolean useLlm = request == null || request.isUseLlm();
+        LlmOptionsRequest reqOptions = request != null ? request.getLlm() : null;
+        LlmOptionsRequest effectiveLlm = resolveEffectiveLlmOptions(useLlm, reqOptions);
+
+        ExtractResponse extract = runM3Extraction(comment.getCommentText(), effectiveLlm);
+        CommentIntent intent = classifyCommentIntent(comment.getCommentText(), extract, comment.getParentComment());
+        comment.setIntent(intent);
+
+        Map<String, FieldResultResponse> fieldsForContext = buildFieldsWithPostInheritance(post, intent, extract);
+        DraftOrder linkedOrder = comment.getDraftOrder();
+        if (linkedOrder == null && intent == CommentIntent.ORDER_INTENT
+                && Boolean.TRUE.equals(post.getAutoCreateOrderEnabled())) {
+            linkedOrder = createOrMergeDraftOrder(
+                    post,
+                    comment.getParentComment(),
+                    comment.getAuthorName(),
+                    comment.getAuthorExternalId(),
+                    comment.getCommentText(),
+                    extract
+            );
+            comment.setDraftOrder(linkedOrder);
+        } else if (linkedOrder != null && intent == CommentIntent.ORDER_INTENT
+                && linkedOrder.getStatus() == OrderStatus.PENDING_REVIEW) {
+            linkedOrder = createOrMergeDraftOrder(
+                    post,
+                    comment.getParentComment(),
+                    comment.getAuthorName(),
+                    comment.getAuthorExternalId(),
+                    comment.getCommentText(),
+                    extract
+            );
+            comment.setDraftOrder(linkedOrder);
+        }
+
+        populateAiReplyAndSummary(comment, post, extract, fieldsForContext, linkedOrder, effectiveLlm);
+        PostComment saved = postCommentRepository.save(comment);
+        return salePostCommentMapper.toCommentResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public PostCommentResponse createDraftOrderFromComment(String postId, String commentId) {
+        PostComment comment = loadCommentForPost(postId, commentId);
+        if (comment.getDraftOrder() != null) {
+            return salePostCommentMapper.toCommentResponse(comment);
+        }
+        SalePost post = comment.getSalePost();
+        ExtractResponse extract = runM3Extraction(comment.getCommentText(), null);
+        Map<String, FieldResultResponse> fieldsForContext =
+                buildFieldsWithPostInheritance(post, CommentIntent.ORDER_INTENT, extract);
+
+        DraftOrder order = createOrMergeDraftOrder(
+                post,
+                comment.getParentComment(),
+                comment.getAuthorName(),
+                comment.getAuthorExternalId(),
+                comment.getCommentText(),
+                extract
+        );
+        comment.setDraftOrder(order);
+        comment.setExtractedSummaryJson(serializeSummary(post, extract, fieldsForContext, order));
+        if (comment.getReplyStatus() == CommentReplyStatus.PENDING
+                || comment.getReplyStatus() == CommentReplyStatus.SKIPPED) {
+            comment.setReplyStatus(CommentReplyStatus.DRAFT_GENERATED);
+        }
+        if (!isNonBlank(comment.getAiReplyText()) && Boolean.TRUE.equals(post.getAutoReplyEnabled())) {
+            populateAiReplyAndSummary(comment, post, extract, fieldsForContext, order, null);
+        }
+        PostComment saved = postCommentRepository.save(comment);
+        return salePostCommentMapper.toCommentResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public ConversationSessionResponse escalateCommentToInbox(String postId, String commentId) {
+        PostComment comment = loadCommentForPost(postId, commentId);
+        return conversationService.openOrReuseConversationFromComment(comment.getSalePost(), comment);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse openOrGetCommentShopInbox(String postId, String commentId) {
+        PostComment comment = loadPublishedCommentForPost(postId, commentId);
+        return conversationService.openOrGetCommentShopInbox(comment.getSalePost(), comment);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse sendCommentShopInboxMessage(
+            String postId,
+            String commentId,
+            SendShopInboxMessageRequest request) {
+        PostComment comment = loadPublishedCommentForPost(postId, commentId);
+        return conversationService.sendCommentShopInboxMessage(comment.getSalePost(), comment, request);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse openOrGetDirectShopInbox(String postId, OpenShopInboxRequest request) {
+        SalePost post = loadPublishedPost(postId);
+        return conversationService.openOrGetDirectShopInbox(post, request);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ShopInboxSessionResponse getDirectShopInbox(String postId, String threadToken) {
+        SalePost post = loadPublishedPost(postId);
+        return conversationService.getDirectShopInbox(post, threadToken);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse sendDirectShopInboxMessage(String postId, SendShopInboxMessageRequest request) {
+        SalePost post = loadPublishedPost(postId);
+        return conversationService.sendDirectShopInboxMessage(post, request);
+    }
+
+    private SalePost loadPublishedPost(String postId) {
+        SalePost post = salePostRepository.findByIdWithProduct(postId)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.POST_001));
+        if (post.getStatus() != PostStatus.PUBLISHED) {
+            throw new BadRequestException(ErrorCode.CMT_004);
+        }
+        return post;
+    }
+
+    private PostComment loadPublishedCommentForPost(String postId, String commentId) {
+        PostComment comment = loadCommentForPost(postId, commentId);
+        if (comment.getSalePost().getStatus() != PostStatus.PUBLISHED) {
+            throw new BadRequestException(ErrorCode.CMT_004);
+        }
+        return comment;
+    }
+
+    private PostComment loadCommentForPost(String postId, String commentId) {
+        PostComment comment = postCommentRepository.findWithDetailsById(commentId)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.CMT_001));
+        if (comment.getSalePost() == null || !comment.getSalePost().getId().equals(postId)) {
+            throw new NotFoundException(ErrorCode.CMT_001);
+        }
+        return comment;
+    }
+
+    private Product resolveOptionalProduct(String sku) {
+        String cleanSku = trimToNull(sku);
+        if (cleanSku == null) {
+            return null;
+        }
+        return productRepository.findBySkuWithCategory(cleanSku)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.PROD_001));
+    }
+
+    private String publishNewPostToFacebook(
+            PostPlatform platform,
+            PostStatus status,
+            String explicitExternalPostId,
+            String title,
+            String content,
+            Integer priceVnd) {
+        if (platform == PostPlatform.INTERNAL) {
+            throw new BadRequestException(
+                    "Chỉ bài đăng Facebook hoặc Đa kênh mới hỗ trợ đăng trực tiếp lên Fanpage.",
+                    ErrorCode.COM_001
+            );
+        }
+        if (status != PostStatus.PUBLISHED) {
+            throw new BadRequestException(
+                    "Chỉ đăng trực tiếp lên Facebook khi trạng thái bài viết là Đang đăng (PUBLISHED).",
+                    ErrorCode.COM_001
+            );
+        }
+        if (explicitExternalPostId != null) {
+            throw new BadRequestException(
+                    "Vui lòng để trống Facebook External Post ID khi chọn tự động đăng bài mới lên Fanpage.",
+                    ErrorCode.COM_001
+            );
+        }
+
+        ChannelConfig fbChannel = channelConfigRepository.findAllByOrderByUpdatedAtDesc().stream()
+                .filter(ch -> ch.getPlatform() != PostPlatform.INTERNAL
+                        && isNonBlank(ch.getPageId())
+                        && isNonBlank(ch.getAccessToken()))
+                .findFirst()
+                .orElseThrow(() -> new BadRequestException(
+                        "Chưa có Fanpage Facebook cấu hình Page Access Token. Vui lòng vào Kết nối Kênh để thiết lập.",
+                        ErrorCode.COM_001
+                ));
+
+        StringBuilder fbMessage = new StringBuilder();
+        fbMessage.append(title.trim()).append("\n\n").append(content.trim());
+        if (priceVnd != null && priceVnd > 0) {
+            fbMessage.append("\n\nGiá bán: ").append(String.format("%,d", priceVnd).replace(',', '.')).append("đ");
+        }
+
+        try {
+            return facebookGraphService.publishPagePost(
+                    fbChannel.getPageId().trim(),
+                    fbChannel.getAccessToken().trim(),
+                    fbMessage.toString()
+            );
+        } catch (Exception ex) {
+            throw new BadRequestException(
+                    "Không đăng được bài lên Facebook Graph API: " + ex.getMessage(),
+                    ErrorCode.COM_002
+            );
+        }
+    }
+
+    private Map<String, Long> toCountMap(List<Object[]> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                result.put(String.valueOf(row[0]), ((Number) row[1]).longValue());
+            }
+        }
+        return result;
+    }
+
+    private String generateUniquePostCode() {
+        for (int attempt = 0; attempt < 25; attempt++) {
+            StringBuilder sb = new StringBuilder("POST-");
+            for (int i = 0; i < 6; i++) {
+                sb.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
+            }
+            String candidate = sb.toString();
+            if (!salePostRepository.existsByPostCode(candidate)) {
+                return candidate;
+            }
+        }
+        return "POST-" + Long.toHexString(System.nanoTime()).toUpperCase(Locale.ROOT);
+    }
+
+    private LlmOptionsRequest resolveEffectiveLlmOptions(boolean useLlm, LlmOptionsRequest provided) {
+        if (!useLlm) {
+            return null;
+        }
+        if (provided != null && isNonBlank(provided.getProvider())) {
+            if ("offline".equalsIgnoreCase(provided.getProvider().trim())) {
+                return null;
+            }
+            return provided;
+        }
+        LlmStatusResponse status = llmAssistantService.getStatus();
+        if (status != null) {
+            if (status.isGeminiConfigured()) {
+                return LlmOptionsRequest.builder().provider("gemini").build();
+            }
+            if (status.isOpenaiConfigured()) {
+                return LlmOptionsRequest.builder().provider("openai").build();
+            }
+        }
+        return null;
+    }
+
+    private ExtractResponse runM3Extraction(String commentText, LlmOptionsRequest llmOptions) {
+        return extractionService.extractSingle(ExtractRequest.builder()
+                .text(commentText)
+                .method(ExtractionMethod.M3_hybrid_ner_norm)
+                .useLlm(llmOptions != null)
+                .llm(llmOptions)
+                .build());
+    }
+
+    private CommentIntent classifyCommentIntent(
+            String rawComment,
+            ExtractResponse extract,
+            PostComment parentComment) {
+        String asciiRaw = TextUtils.normalizeLookup(rawComment);
+        String asciiNorm = extract.getLlmPreprocess() != null && isNonBlank(extract.getLlmPreprocess().getNormalizedText())
+                ? TextUtils.normalizeLookup(extract.getLlmPreprocess().getNormalizedText())
+                : asciiRaw;
+
+        Map<String, FieldResultResponse> fields = extract.getFields() != null
+                ? extract.getFields()
+                : Collections.emptyMap();
+
+        boolean hasShirtInCatalog = isFieldFound(fields, "ITEM")
+                || containsAnyPhrase(asciiRaw, SHIRT_CUES)
+                || containsAnyPhrase(asciiNorm, SHIRT_CUES);
+
+        boolean itemOutOfCatalog = fields.get("ITEM") != null
+                && fields.get("ITEM").getStatus() == FieldStatus.OUT_OF_CATALOG;
+        boolean hasNonShirtKeyword = containsAnyPhrase(asciiRaw, NON_SHIRT_CUES)
+                || containsAnyPhrase(asciiNorm, NON_SHIRT_CUES)
+                || NON_SHIRT_QUAN_PATTERN.matcher(asciiRaw).find()
+                || NON_SHIRT_QUAN_PATTERN.matcher(asciiNorm).find();
+
+        // BR-9.1 priority 1: Non-shirt products without any shirt catalog reference -> OUT_OF_CATALOG
+        if ((itemOutOfCatalog || hasNonShirtKeyword) && !hasShirtInCatalog) {
+            return CommentIntent.OUT_OF_CATALOG;
+        }
+
+        // BR-9.1 priority 2: Valid phone OR >= 2 order signals (including action verbs & product attributes)
+        boolean hasValidPhone = hasValidVnPhone(rawComment, fields);
+        boolean hasInquiryCue = isProductInquiryText(asciiRaw) || isProductInquiryText(asciiNorm);
+        boolean hasActionVerb = containsOrderActionVerb(asciiRaw) || containsOrderActionVerb(asciiNorm);
+
+        int attrSignals = 0;
+        if (isFieldFound(fields, "ITEM")) attrSignals++;
+        if (isFieldKnownOrAmbiguous(fields, "ATTR_COLOR")) attrSignals++;
+        if (isFieldKnownOrAmbiguous(fields, "ATTR_SIZE")) attrSignals++;
+        if (isFieldFound(fields, "QTY")) attrSignals++;
+        if (isFieldFound(fields, "ADDR")) attrSignals++;
+
+        int totalOrderSignals = attrSignals + (hasActionVerb ? 1 : 0);
+
+        if (hasValidPhone) {
+            return CommentIntent.ORDER_INTENT;
+        }
+        if (hasActionVerb && totalOrderSignals >= 2) {
+            return CommentIntent.ORDER_INTENT;
+        }
+        if (!hasInquiryCue && attrSignals >= 2) {
+            return CommentIntent.ORDER_INTENT;
+        }
+
+        boolean replyToUnresolvedOrder = parentComment != null
+                && parentComment.getDraftOrder() != null
+                && parentComment.getDraftOrder().getStatus() == OrderStatus.PENDING_REVIEW;
+        if (replyToUnresolvedOrder && !hasInquiryCue && (totalOrderSignals >= 1 || isFieldFound(fields, "NAME"))) {
+            return CommentIntent.ORDER_INTENT;
+        }
+
+        // BR-9.1 priority 3: Product inquiry keywords
+        if (hasInquiryCue) {
+            return CommentIntent.PRODUCT_INQUIRY;
+        }
+
+        return CommentIntent.GENERAL_CHAT;
+    }
+
+    private boolean isProductInquiryText(String ascii) {
+        if (!isNonBlank(ascii)) {
+            return false;
+        }
+        return containsAnyPhrase(ascii, PRODUCT_INQUIRY_CUES)
+                || containsAnyPhrase(ascii, SHIPPING_INQUIRY_CUES);
+    }
+
+    private boolean containsOrderActionVerb(String ascii) {
+        if (!isNonBlank(ascii)) {
+            return false;
+        }
+        String scrubbed = ascii;
+        for (String skipPhrase : INQUIRY_SKIP_CHO_CUES) {
+            scrubbed = scrubbed.replace(skipPhrase, " ");
+        }
+        for (String shipInquiry : SHIPPING_INQUIRY_CUES) {
+            scrubbed = scrubbed.replace(shipInquiry, " ");
+        }
+        if (containsAnyPhrase(scrubbed, ORDER_ACTION_CUES)) {
+            return true;
+        }
+        return containsWord(scrubbed, "ship");
+    }
+
+    private boolean hasValidVnPhone(String rawText, Map<String, FieldResultResponse> fields) {
+        FieldResultResponse phoneField = fields.get("PHONE");
+        if (phoneField != null && phoneField.getStatus() == FieldStatus.FOUND
+                && TextUtils.isValidVnPhone(phoneField.getValue())) {
+            return true;
+        }
+        if (!isNonBlank(rawText)) {
+            return false;
+        }
+        Matcher matcher = PHONE_CANDIDATE_PATTERN.matcher(rawText);
+        while (matcher.find()) {
+            if (TextUtils.isValidVnPhone(matcher.group())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsAnyPhrase(String ascii, List<String> phrases) {
+        if (!isNonBlank(ascii)) {
+            return false;
+        }
+        for (String phrase : phrases) {
+            if (containsWord(ascii, phrase)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsWord(String ascii, String phrase) {
+        String escaped = Pattern.quote(phrase).replace(" ", "\\E\\s+\\Q");
+        return Pattern.compile("(?<!\\p{Alnum})" + escaped + "(?!\\p{Alnum})").matcher(ascii).find();
+    }
+
+    private Map<String, FieldResultResponse> buildFieldsWithPostInheritance(
+            SalePost post,
+            CommentIntent intent,
+            ExtractResponse extract) {
+        Map<String, FieldResultResponse> merged = new LinkedHashMap<>();
+        if (extract.getFields() != null) {
+            merged.putAll(extract.getFields());
+        }
+        if (intent == CommentIntent.ORDER_INTENT && post.getProduct() != null && !isFieldFound(merged, "ITEM")) {
+            Product product = post.getProduct();
+            merged.put("ITEM", FieldResultResponse.builder()
+                    .value(product.getName())
+                    .normalizedValue(product.getSku())
+                    .status(FieldStatus.FOUND)
+                    .build());
+        }
+        return merged;
+    }
+
+    private DraftOrder createOrMergeDraftOrder(
+            SalePost post,
+            PostComment parentComment,
+            String authorName,
+            String authorExternalId,
+            String rawComment,
+            ExtractResponse extract) {
+        DraftOrder existingOrder = findPendingOrderToMerge(post, parentComment, authorExternalId, authorName);
+
+        Map<String, FieldResultResponse> fields = extract.getFields() != null
+                ? extract.getFields()
+                : Collections.emptyMap();
+        String newPhone = fieldValueIfFound(fields, "PHONE");
+        if (newPhone == null) {
+            newPhone = extractPhoneFallback(rawComment);
+        }
+        String newAddress = fieldValueIfFound(fields, "ADDR");
+        String newDeliveryTime = fieldValueIfFound(fields, "TIME");
+        String newCustomerName = isNonBlank(fieldValueIfFound(fields, "NAME"))
+                ? fieldValueIfFound(fields, "NAME")
+                : authorName;
+
+        List<DraftOrderItemRequest> newItems = buildExtractedOrderItems(post, extract, fields);
+
+        if (existingOrder == null) {
+            CreateDraftOrderRequest createRequest = CreateDraftOrderRequest.builder()
+                    .rawMessage(truncate(rawComment, MAX_RAW_MESSAGE_LEN))
+                    .customerName(newCustomerName)
+                    .phone(newPhone)
+                    .shippingAddress(newAddress)
+                    .deliveryTime(newDeliveryTime)
+                    .orderNote("Nguồn: Bài đăng " + post.getPostCode())
+                    .extractionEngine(ExtractionMethod.M3_hybrid_ner_norm.name())
+                    .items(newItems)
+                    .evidenceSpans(buildSafeEvidenceSpans(rawComment, 0, extract))
+                    .build();
+            return draftOrderService.syncCommentDraftOrder(null, createRequest);
+        }
+
+        // BR-9.4: Merge follow-up comment fields into the unresolved draft order
+        String existingRaw = existingOrder.getRawMessage() != null ? existingOrder.getRawMessage() : "";
+        boolean alreadyContains = existingRaw.contains(rawComment);
+        int newTextOffset = existingRaw.length();
+        String combinedRaw;
+        if (alreadyContains || rawComment.isBlank()) {
+            combinedRaw = truncate(existingRaw, MAX_RAW_MESSAGE_LEN);
+        } else if (existingRaw.isBlank()) {
+            combinedRaw = truncate(rawComment, MAX_RAW_MESSAGE_LEN);
+            newTextOffset = 0;
+        } else {
+            newTextOffset = existingRaw.length() + 3;
+            combinedRaw = truncate(existingRaw + " | " + rawComment, MAX_RAW_MESSAGE_LEN);
+        }
+
+        String mergedPhone = TextUtils.isValidVnPhone(newPhone) && !TextUtils.isValidVnPhone(existingOrder.getPhone())
+                ? newPhone
+                : firstNonBlank(existingOrder.getPhone(), newPhone);
+        String mergedAddress = preferMoreCompleteText(existingOrder.getShippingAddress(), newAddress, 8);
+        String mergedTime = firstNonBlank(existingOrder.getDeliveryTime(), newDeliveryTime);
+        String mergedCustomer = firstNonBlank(existingOrder.getCustomerName(), newCustomerName);
+
+        List<DraftOrderItemRequest> mergedItems = mergeOrderItems(existingOrder.getItems(), newItems);
+        List<EvidenceSpanRequest> mergedSpans = new ArrayList<>();
+        if (existingOrder.getEvidenceSpans() != null) {
+            for (OrderEvidenceSpan oldSpan : existingOrder.getEvidenceSpans()) {
+                if (isSpanBoundsValid(oldSpan.getStartOffset(), oldSpan.getEndOffset(), combinedRaw.length())) {
+                    mergedSpans.add(EvidenceSpanRequest.builder()
+                            .label(oldSpan.getLabel())
+                            .startOffset(oldSpan.getStartOffset())
+                            .endOffset(oldSpan.getEndOffset())
+                            .spanText(oldSpan.getSpanText())
+                            .confidence(oldSpan.getConfidence())
+                            .build());
+                }
+            }
+        }
+        if (!alreadyContains) {
+            mergedSpans.addAll(buildSafeEvidenceSpans(combinedRaw, newTextOffset, extract));
+        }
+
+        CreateDraftOrderRequest mergeRequest = CreateDraftOrderRequest.builder()
+                .rawMessage(combinedRaw)
+                .customerName(mergedCustomer)
+                .phone(mergedPhone)
+                .shippingAddress(mergedAddress)
+                .deliveryTime(mergedTime)
+                .priceNote(existingOrder.getPriceNote())
+                .orderNote(existingOrder.getOrderNote())
+                .extractionEngine(ExtractionMethod.M3_hybrid_ner_norm.name())
+                .items(mergedItems)
+                .evidenceSpans(mergedSpans)
                 .build();
+        return draftOrderService.syncCommentDraftOrder(existingOrder.getId(), mergeRequest);
+    }
+
+    private DraftOrder findPendingOrderToMerge(
+            SalePost post,
+            PostComment parentComment,
+            String authorExternalId,
+            String authorName) {
+        PostComment cursor = parentComment;
+        while (cursor != null) {
+            DraftOrder parentOrder = cursor.getDraftOrder();
+            if (isMergeableDraftOrder(parentOrder)) {
+                return parentOrder;
+            }
+            cursor = cursor.getParentComment();
+        }
+
+        if (isNonBlank(authorExternalId)) {
+            List<PostComment> matches = postCommentRepository.findUnresolvedOrderCommentsByExternalAuthor(
+                    post.getId(), authorExternalId.trim(), OrderStatus.PENDING_REVIEW);
+            for (PostComment match : matches) {
+                if (isMergeableDraftOrder(match.getDraftOrder())) {
+                    return match.getDraftOrder();
+                }
+            }
+        }
+
+        if (isNonBlank(authorName)) {
+            List<PostComment> matches = postCommentRepository.findUnresolvedOrderCommentsByAuthorName(
+                    post.getId(), authorName.trim(), OrderStatus.PENDING_REVIEW);
+            for (PostComment match : matches) {
+                if (isMergeableDraftOrder(match.getDraftOrder())) {
+                    return match.getDraftOrder();
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean isMergeableDraftOrder(DraftOrder order) {
+        return order != null
+                && order.getStatus() == OrderStatus.PENDING_REVIEW
+                && Boolean.TRUE.equals(order.getNeedsManualReview());
+    }
+
+    private List<DraftOrderItemRequest> buildExtractedOrderItems(
+            SalePost post,
+            ExtractResponse extract,
+            Map<String, FieldResultResponse> fields) {
+        Product postProduct = post.getProduct();
+        List<DraftOrderItemRequest> items = new ArrayList<>();
+
+        if (extract.getLineItems() != null && !extract.getLineItems().isEmpty()) {
+            for (LineOrderItemResponse line : extract.getLineItems()) {
+                String sku = trimToNull(line.getSku());
+                String categoryCode = trimToNull(line.getCategoryCode());
+                FieldStatus skuStatus = line.getItemStatus() != null ? line.getItemStatus() : FieldStatus.MISSING;
+                String rawProdText = firstNonBlank(line.getRawProductText(), line.getItem());
+
+                if (sku == null && postProduct != null) {
+                    sku = postProduct.getSku();
+                    categoryCode = postProduct.getCategory() != null ? postProduct.getCategory().getCategoryCode() : null;
+                    skuStatus = FieldStatus.FOUND;
+                    if (!isNonBlank(rawProdText)) {
+                        rawProdText = postProduct.getName();
+                    }
+                }
+                if (!isNonBlank(rawProdText)) {
+                    rawProdText = postProduct != null ? postProduct.getName() : post.getTitle();
+                }
+
+                String color = firstNonBlank(line.getAttrColor(), line.getColorCode());
+                String size = firstNonBlank(line.getAttrSize(), line.getSizeCode());
+                Integer unitPrice = resolveFallbackUnitPrice(post, line.getSku(), color, size, line.getUnitPriceVnd());
+
+                items.add(DraftOrderItemRequest.builder()
+                        .sku(sku)
+                        .variantId(trimToNull(line.getVariantId()))
+                        .categoryCode(categoryCode)
+                        .rawProductText(truncate(rawProdText, 255))
+                        .quantity(line.getQty())
+                        .color(color)
+                        .size(size)
+                        .unitPriceVnd(unitPrice)
+                        .skuStatus(skuStatus)
+                        .build());
+            }
+        }
+
+        if (items.isEmpty()) {
+            FieldResultResponse itemField = fields.get("ITEM");
+            FieldResultResponse colorField = fields.get("ATTR_COLOR");
+            FieldResultResponse sizeField = fields.get("ATTR_SIZE");
+            FieldResultResponse qtyField = fields.get("QTY");
+
+            String sku = itemField != null && itemField.getStatus() == FieldStatus.FOUND
+                    && itemField.getNormalizedValue() != null
+                    ? String.valueOf(itemField.getNormalizedValue())
+                    : null;
+            FieldStatus skuStatus = sku != null ? FieldStatus.FOUND : FieldStatus.MISSING;
+            String categoryCode = null;
+            String rawProductText = itemField != null ? trimToNull(itemField.getValue()) : null;
+
+            if (sku == null && postProduct != null) {
+                sku = postProduct.getSku();
+                categoryCode = postProduct.getCategory() != null ? postProduct.getCategory().getCategoryCode() : null;
+                skuStatus = FieldStatus.FOUND;
+                if (rawProductText == null) {
+                    rawProductText = postProduct.getName();
+                }
+            }
+            if (rawProductText == null) {
+                rawProductText = post.getTitle();
+            }
+
+            String color = colorField != null ? trimToNull(colorField.getValue()) : null;
+            String size = sizeField != null ? trimToNull(sizeField.getValue()) : null;
+            Integer qty = parseIntegerValue(qtyField);
+            Integer unitPrice = resolveFallbackUnitPrice(post, sku, color, size, null);
+
+            items.add(DraftOrderItemRequest.builder()
+                    .sku(sku)
+                    .categoryCode(categoryCode)
+                    .rawProductText(truncate(rawProductText, 255))
+                    .quantity(qty)
+                    .color(color)
+                    .size(size)
+                    .unitPriceVnd(unitPrice)
+                    .skuStatus(skuStatus)
+                    .build());
+        }
+
+        return items;
+    }
+
+    private Integer resolveFallbackUnitPrice(
+            SalePost post,
+            String extractedSku,
+            String color,
+            String size,
+            Integer extractedPrice) {
+        if (extractedPrice != null && extractedPrice > 0) {
+            return extractedPrice;
+        }
+        Product postProduct = post.getProduct();
+        if (postProduct != null && (extractedSku == null || extractedSku.equalsIgnoreCase(postProduct.getSku()))
+                && isNonBlank(color) && isNonBlank(size)) {
+            Optional<ProductVariant> variant = findMatchingVariant(postProduct.getId(), color, size);
+            if (variant.isPresent() && variant.get().getPriceVnd() != null) {
+                return variant.get().getPriceVnd();
+            }
+        }
+        return post.getPriceVnd();
+    }
+
+    private List<DraftOrderItemRequest> mergeOrderItems(
+            List<DraftOrderItem> existingItems,
+            List<DraftOrderItemRequest> incomingItems) {
+        List<DraftOrderItemRequest> merged = new ArrayList<>();
+        if (existingItems != null) {
+            for (DraftOrderItem oldItem : existingItems) {
+                merged.add(DraftOrderItemRequest.builder()
+                        .sku(oldItem.getSku())
+                        .variantId(oldItem.getVariantId())
+                        .categoryCode(oldItem.getCategoryCode())
+                        .rawProductText(oldItem.getRawProductText())
+                        .quantity(oldItem.getQuantity())
+                        .color(oldItem.getColor())
+                        .size(oldItem.getSize())
+                        .unitPriceVnd(oldItem.getUnitPriceVnd())
+                        .skuStatus(oldItem.getSkuStatus())
+                        .build());
+            }
+        }
+
+        for (DraftOrderItemRequest inc : incomingItems) {
+            if (merged.isEmpty()) {
+                merged.add(inc);
+                continue;
+            }
+            DraftOrderItemRequest target = merged.get(0);
+            boolean mergedIntoFirst = false;
+            boolean sameProductOrGeneric = target.getSku() == null
+                    || inc.getSku() == null
+                    || target.getSku().equalsIgnoreCase(inc.getSku());
+
+            if (sameProductOrGeneric) {
+                if (target.getSkuStatus() != FieldStatus.FOUND && isNonBlank(inc.getSku())) {
+                    target.setSku(inc.getSku());
+                    target.setCategoryCode(firstNonBlank(inc.getCategoryCode(), target.getCategoryCode()));
+                    target.setRawProductText(inc.getRawProductText());
+                    target.setSkuStatus(FieldStatus.FOUND);
+                    mergedIntoFirst = true;
+                }
+                if (!isNonBlank(target.getColor()) && isNonBlank(inc.getColor())) {
+                    target.setColor(inc.getColor());
+                    mergedIntoFirst = true;
+                }
+                if (!isNonBlank(target.getSize()) && isNonBlank(inc.getSize())) {
+                    target.setSize(inc.getSize());
+                    mergedIntoFirst = true;
+                }
+                if ((target.getQuantity() == null || target.getQuantity() <= 0)
+                        && inc.getQuantity() != null && inc.getQuantity() > 0) {
+                    target.setQuantity(inc.getQuantity());
+                    mergedIntoFirst = true;
+                }
+                if (target.getUnitPriceVnd() == null && inc.getUnitPriceVnd() != null) {
+                    target.setUnitPriceVnd(inc.getUnitPriceVnd());
+                }
+                // Follow-up comment only added phone/address without changing product -> do not duplicate row
+                boolean incomingHasNoDistinctVariation = !isNonBlank(inc.getColor())
+                        && !isNonBlank(inc.getSize())
+                        && (inc.getQuantity() == null || inc.getQuantity() <= 0);
+                if (mergedIntoFirst || incomingHasNoDistinctVariation
+                        || (Objects.equals(target.getColor(), inc.getColor())
+                        && Objects.equals(target.getSize(), inc.getSize()))) {
+                    continue;
+                }
+            }
+            merged.add(inc);
+        }
+        return merged;
+    }
+
+    private void populateAiReplyAndSummary(
+            PostComment comment,
+            SalePost post,
+            ExtractResponse extract,
+            Map<String, FieldResultResponse> fieldsForContext,
+            DraftOrder draftOrder,
+            LlmOptionsRequest effectiveLlm) {
+        Product product = post.getProduct();
+        List<String> availableColors = resolveAvailableColors(product);
+        List<String> availableSizes = resolveAvailableSizes(product);
+        List<String> missingOrAmbiguous = collectMissingOrAmbiguousFields(fieldsForContext, draftOrder);
+
+        comment.setExtractedSummaryJson(serializeSummary(post, extract, fieldsForContext, draftOrder));
+
+        if (!Boolean.TRUE.equals(post.getAutoReplyEnabled())) {
+            comment.setReplyStatus(CommentReplyStatus.SKIPPED);
+            comment.setAiReplyText(null);
+            comment.setAiProviderUsed(null);
+            comment.setAiConfidenceNote("Bài đăng đang tắt tự động trả lời (auto_reply_enabled = false).");
+            return;
+        }
+
+        String normalizedCommentText = extract.getLlmPreprocess() != null
+                && isNonBlank(extract.getLlmPreprocess().getNormalizedText())
+                ? extract.getLlmPreprocess().getNormalizedText()
+                : comment.getCommentText();
+
+        LlmAssistantService.CommentReplyContext context = new LlmAssistantService.CommentReplyContext(
+                post.getTitle(),
+                post.getContent(),
+                post.getPriceVnd(),
+                product != null ? product.getSku() : null,
+                product != null ? product.getName() : null,
+                comment.getAuthorName(),
+                comment.getCommentText(),
+                normalizedCommentText,
+                comment.getIntent(),
+                fieldsForContext,
+                missingOrAmbiguous,
+                draftOrder != null ? draftOrder.getOrderCode() : null,
+                availableColors,
+                availableSizes
+        );
+
+        LlmAssistantService.CommentReplyGenerationResult replyResult =
+                llmAssistantService.generatePostCommentReply(context, effectiveLlm);
+
+        comment.setAiReplyText(truncate(replyResult.replyText(), 2000));
+        comment.setAiProviderUsed(trimToNull(replyResult.providerUsed()));
+        comment.setAiConfidenceNote(buildConfidenceNote(replyResult.fallbackReason(), draftOrder, missingOrAmbiguous));
+
+        if (comment.getIntent() == CommentIntent.ORDER_INTENT && draftOrder != null) {
+            comment.setReplyStatus(CommentReplyStatus.DRAFT_GENERATED);
+        } else {
+            comment.setReplyStatus(CommentReplyStatus.PENDING);
+        }
+    }
+
+    private List<String> resolveAvailableColors(Product product) {
+        Set<String> colors = new LinkedHashSet<>();
+        if (product != null) {
+            for (ProductVariant v : productVariantRepository.findByProduct_IdOrderByVariantSkuAsc(product.getId())) {
+                if (Boolean.TRUE.equals(v.getActive()) && (v.getStockQuantity() == null || v.getStockQuantity() > 0)) {
+                    colors.add(v.getColorCode());
+                }
+            }
+        }
+        if (colors.isEmpty()) {
+            for (CatalogColor c : catalogColorRepository.findAllByOrderByCodeAsc()) {
+                if (!Boolean.TRUE.equals(c.getAmbiguous())) {
+                    colors.add(c.getName());
+                }
+            }
+        }
+        return colors.stream().limit(8).toList();
+    }
+
+    private List<String> resolveAvailableSizes(Product product) {
+        Set<String> sizes = new LinkedHashSet<>();
+        if (product != null) {
+            for (ProductVariant v : productVariantRepository.findByProduct_IdOrderByVariantSkuAsc(product.getId())) {
+                if (Boolean.TRUE.equals(v.getActive()) && (v.getStockQuantity() == null || v.getStockQuantity() > 0)) {
+                    sizes.add(v.getSizeCode());
+                }
+            }
+        }
+        if (sizes.isEmpty()) {
+            for (CatalogSize s : catalogSizeRepository.findAllByOrderByCodeAsc()) {
+                if (!Boolean.TRUE.equals(s.getAmbiguous())) {
+                    sizes.add(s.getCode());
+                }
+            }
+        }
+        return sizes.stream().limit(8).toList();
+    }
+
+    private List<String> collectMissingOrAmbiguousFields(
+            Map<String, FieldResultResponse> fields,
+            DraftOrder draftOrder) {
+        List<String> missing = new ArrayList<>();
+        if (draftOrder != null) {
+            if (!TextUtils.isValidVnPhone(draftOrder.getPhone())) {
+                missing.add("số điện thoại");
+            }
+            if (!isNonBlank(draftOrder.getShippingAddress()) || draftOrder.getShippingAddress().trim().length() < 8) {
+                missing.add("địa chỉ nhận hàng");
+            }
+            DraftOrderItem firstItem = draftOrder.getItems() != null && !draftOrder.getItems().isEmpty()
+                    ? draftOrder.getItems().get(0)
+                    : null;
+            if (firstItem == null || !isNonBlank(firstItem.getColor())) {
+                missing.add("màu áo cụ thể");
+            }
+            if (firstItem == null || !isNonBlank(firstItem.getSize())) {
+                missing.add("size áo");
+            }
+            if (firstItem == null || firstItem.getQuantity() == null || firstItem.getQuantity() <= 0) {
+                missing.add("số lượng");
+            }
+            return missing;
+        }
+
+        if (!isFieldFound(fields, "ATTR_COLOR")) {
+            missing.add("màu áo cụ thể");
+        }
+        if (!isFieldFound(fields, "ATTR_SIZE")) {
+            missing.add("size áo");
+        }
+        if (!isFieldFound(fields, "QTY")) {
+            missing.add("số lượng");
+        }
+        if (!isFieldFound(fields, "PHONE")) {
+            missing.add("số điện thoại");
+        }
+        if (!isFieldFound(fields, "ADDR")) {
+            missing.add("địa chỉ nhận hàng");
+        }
+        return missing;
+    }
+
+    private String serializeSummary(
+            SalePost post,
+            ExtractResponse extract,
+            Map<String, FieldResultResponse> fields,
+            DraftOrder draftOrder) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        boolean inheritedFromPost = post.getProduct() != null
+                && !isFieldFound(extract.getFields() != null ? extract.getFields() : Map.of(), "ITEM")
+                && isFieldFound(fields, "ITEM");
+
+        FieldResultResponse item = fields.get("ITEM");
+        summary.put("item", item != null ? item.getValue() : null);
+        summary.put("sku", item != null ? item.getNormalizedValue() : (post.getProduct() != null ? post.getProduct().getSku() : null));
+        summary.put("color", fieldValueIfPresent(fields, "ATTR_COLOR"));
+        summary.put("size", fieldValueIfPresent(fields, "ATTR_SIZE"));
+        summary.put("qty", parseIntegerValue(fields.get("QTY")));
+        summary.put("phone", draftOrder != null && isNonBlank(draftOrder.getPhone())
+                ? draftOrder.getPhone()
+                : fieldValueIfPresent(fields, "PHONE"));
+        summary.put("shipping_address", draftOrder != null && isNonBlank(draftOrder.getShippingAddress())
+                ? draftOrder.getShippingAddress()
+                : fieldValueIfPresent(fields, "ADDR"));
+        summary.put("delivery_time", fieldValueIfPresent(fields, "TIME"));
+        summary.put("inherited_from_post", inheritedFromPost);
+        if (draftOrder != null) {
+            summary.put("draft_order_code", draftOrder.getOrderCode());
+            summary.put("total_amount_vnd", draftOrder.getTotalAmountVnd());
+        }
+        if (extract.getLlmPreprocess() != null && extract.getLlmPreprocess().isChanged()) {
+            summary.put("normalized_text", extract.getLlmPreprocess().getNormalizedText());
+        }
+        try {
+            return truncate(objectMapper.writeValueAsString(summary), 4000);
+        } catch (Exception ex) {
+            log.warn("Failed serializing comment extracted summary: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private List<EvidenceSpanRequest> buildSafeEvidenceSpans(
+            String fullRawMessage,
+            int offsetShift,
+            ExtractResponse extract) {
+        if (extract.getSpans() == null || extract.getSpans().isEmpty() || !isNonBlank(fullRawMessage)) {
+            return Collections.emptyList();
+        }
+        // When LLM rewrote the whole text, extracted span indices refer to normalized text, not rawMessage
+        if (extract.getSpanSourceMode() == SpanSourceMode.NORMALIZED) {
+            return Collections.emptyList();
+        }
+        List<EvidenceSpanRequest> result = new ArrayList<>();
+        for (SpanItemResponse span : extract.getSpans()) {
+            EntityLabel label = parseEntityLabel(span.getLabel());
+            if (label == null) {
+                continue;
+            }
+            int start = span.getStart() + offsetShift;
+            int end = span.getEnd() + offsetShift;
+            if (!isSpanBoundsValid(start, end, fullRawMessage.length())) {
+                continue;
+            }
+            String actualText = fullRawMessage.substring(start, end);
+            if (!isNonBlank(actualText)) {
+                continue;
+            }
+            result.add(EvidenceSpanRequest.builder()
+                    .label(label)
+                    .startOffset(start)
+                    .endOffset(end)
+                    .spanText(truncate(actualText, 500))
+                    .build());
+        }
+        return result;
+    }
+
+    private Optional<ProductVariant> findMatchingVariant(String productId, String rawColor, String rawSize) {
+        String colorTarget = TextUtils.normalizeLookup(rawColor);
+        String colorCode = null;
+        for (CatalogColor c : catalogColorRepository.findAll()) {
+            if (TextUtils.normalizeLookup(c.getCode()).equals(colorTarget)
+                    || TextUtils.normalizeLookup(c.getName()).equals(colorTarget)) {
+                colorCode = c.getCode();
+                break;
+            }
+        }
+        String sizeNorm = rawSize.trim().toUpperCase(Locale.ROOT);
+        if ("FREESIZE".equals(sizeNorm) || "FREE SIZE".equals(sizeNorm)) {
+            sizeNorm = "FS";
+        }
+        String sizeCode = catalogSizeRepository.findByCodeIgnoreCase(sizeNorm)
+                .map(CatalogSize::getCode)
+                .orElse(null);
+
+        if (colorCode == null || sizeCode == null) {
+            return Optional.empty();
+        }
+        return productVariantRepository.findByProduct_IdAndColorCodeIgnoreCaseAndSizeCodeIgnoreCase(
+                productId, colorCode, sizeCode);
+    }
+
+    private String buildConfidenceNote(
+            String fallbackReason,
+            DraftOrder draftOrder,
+            List<String> missingFields) {
+        List<String> notes = new ArrayList<>();
+        if (draftOrder != null) {
+            notes.add(draftOrder.getNeedsManualReview()
+                    ? "Đơn " + draftOrder.getOrderCode() + " cần duyệt tay (thiếu: " + String.join(", ", missingFields) + ")"
+                    : "Đơn " + draftOrder.getOrderCode() + " đã đủ trường cơ bản");
+        } else if (!missingFields.isEmpty()) {
+            notes.add("Thiếu/mơ hồ: " + String.join(", ", missingFields));
+        }
+        if (isNonBlank(fallbackReason)) {
+            notes.add("LLM fallback: " + fallbackReason);
+        }
+        return truncate(String.join(" | ", notes), 500);
+    }
+
+    private String extractPhoneFallback(String rawText) {
+        if (!isNonBlank(rawText)) {
+            return null;
+        }
+        Matcher matcher = PHONE_CANDIDATE_PATTERN.matcher(rawText);
+        while (matcher.find()) {
+            String candidate = matcher.group();
+            if (TextUtils.isValidVnPhone(candidate)) {
+                return TextUtils.normalizePhone(candidate);
+            }
+        }
+        return null;
+    }
+
+    private static EntityLabel parseEntityLabel(String rawLabel) {
+        if (!isNonBlank(rawLabel)) {
+            return null;
+        }
+        try {
+            return EntityLabel.valueOf(rawLabel.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isSpanBoundsValid(Integer start, Integer end, int maxLen) {
+        return start != null && end != null && start >= 0 && end > start && end <= maxLen;
+    }
+
+    private static boolean isFieldFound(Map<String, FieldResultResponse> fields, String key) {
+        FieldResultResponse f = fields.get(key);
+        return f != null && f.getStatus() == FieldStatus.FOUND;
+    }
+
+    private static boolean isFieldKnownOrAmbiguous(Map<String, FieldResultResponse> fields, String key) {
+        FieldResultResponse f = fields.get(key);
+        return f != null && (f.getStatus() == FieldStatus.FOUND || f.getStatus() == FieldStatus.AMBIGUOUS);
+    }
+
+    private static String fieldValueIfFound(Map<String, FieldResultResponse> fields, String key) {
+        FieldResultResponse f = fields.get(key);
+        return f != null && f.getStatus() == FieldStatus.FOUND ? trimToNull(f.getValue()) : null;
+    }
+
+    private static String fieldValueIfPresent(Map<String, FieldResultResponse> fields, String key) {
+        FieldResultResponse f = fields.get(key);
+        return f != null && f.getStatus() != FieldStatus.MISSING ? trimToNull(f.getValue()) : null;
+    }
+
+    private static Integer parseIntegerValue(FieldResultResponse field) {
+        if (field == null) {
+            return null;
+        }
+        if (field.getNormalizedValue() instanceof Number n) {
+            return n.intValue();
+        }
+        if (isNonBlank(field.getValue())) {
+            String digits = field.getValue().replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) {
+                try {
+                    return Integer.parseInt(digits);
+                } catch (NumberFormatException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String preferMoreCompleteText(String existing, String incoming, int minCompleteLength) {
+        if (!isNonBlank(incoming)) {
+            return trimToNull(existing);
+        }
+        if (!isNonBlank(existing)) {
+            return incoming.trim();
+        }
+        if (existing.trim().length() < minCompleteLength && incoming.trim().length() > existing.trim().length()) {
+            return incoming.trim();
+        }
+        return existing.trim();
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        return isNonBlank(a) ? a.trim() : trimToNull(b);
+    }
+
+    private static String appendNote(String base, String extra) {
+        if (!isNonBlank(base)) {
+            return truncate(extra, 500);
+        }
+        return truncate(base + " | " + extra, 500);
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static boolean isNonBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static String truncate(String value, int maxLen) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= maxLen ? value : value.substring(0, maxLen);
     }
 }
