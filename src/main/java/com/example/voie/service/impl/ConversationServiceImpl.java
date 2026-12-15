@@ -87,10 +87,13 @@ public class ConversationServiceImpl implements ConversationService {
     @Transactional(readOnly = true)
     public PageResponse<ConversationSessionResponse> getConversations(
             ConversationStatus status,
+            boolean activeOnly,
             String keyword,
             Pageable pageable) {
         String normalizedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
-        Page<ConversationSession> page = conversationRepository.searchConversations(status, normalizedKeyword, pageable);
+        boolean effectiveActiveOnly = status == null && activeOnly;
+        Page<ConversationSession> page =
+                conversationRepository.searchConversations(status, effectiveActiveOnly, normalizedKeyword, pageable);
         List<ConversationSessionResponse> content = page.getContent().stream()
                 .map(session -> toSessionResponse(session, null))
                 .toList();
@@ -226,7 +229,8 @@ public class ConversationServiceImpl implements ConversationService {
         if (request.getSenderType() == MessageSenderType.CUSTOMER) {
             int unread = session.getUnreadCount() != null ? session.getUnreadCount() : 0;
             session.setUnreadCount(unread + 1);
-            if (session.getStatus() == ConversationStatus.CLOSED) {
+            if (session.getStatus() == ConversationStatus.CLOSED
+                    || session.getStatus() == ConversationStatus.CONVERTED_TO_ORDER) {
                 session.setStatus(ConversationStatus.OPEN);
             }
             tryAttachCustomerByText(session, trimmedText);
@@ -412,8 +416,9 @@ public class ConversationServiceImpl implements ConversationService {
             boolean changed = false;
             if (existing.getLinkedDraftOrder() == null && comment.getDraftOrder() != null) {
                 existing.setLinkedDraftOrder(comment.getDraftOrder());
-                if (comment.getDraftOrder().getStatus() == OrderStatus.CONFIRMED) {
-                    existing.setStatus(ConversationStatus.CONVERTED_TO_ORDER);
+                ConversationStatus mappedStatus = mapConversationStatusForOrder(comment.getDraftOrder());
+                if (mappedStatus != null) {
+                    existing.setStatus(mappedStatus);
                 }
                 existing = conversationRepository.save(existing);
                 changed = true;
@@ -440,8 +445,8 @@ public class ConversationServiceImpl implements ConversationService {
 
         LocalDateTime now = LocalDateTime.now();
         DraftOrder linkedOrder = comment.getDraftOrder();
-        ConversationStatus initialStatus = linkedOrder != null && linkedOrder.getStatus() == OrderStatus.CONFIRMED
-                ? ConversationStatus.CONVERTED_TO_ORDER
+        ConversationStatus initialStatus = linkedOrder != null
+                ? mapConversationStatusForOrder(linkedOrder)
                 : ConversationStatus.IN_PROGRESS;
         String channel = comment.getPlatform() == PostPlatform.FACEBOOK ? "FACEBOOK" : "PANCAKE";
         String customerName = comment.getAuthorName() != null && !comment.getAuthorName().isBlank()
@@ -878,9 +883,21 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
+    private ConversationStatus mapConversationStatusForOrder(DraftOrder order) {
+        if (order == null || order.getStatus() == null) {
+            return ConversationStatus.IN_PROGRESS;
+        }
+        return switch (order.getStatus()) {
+            case PENDING_REVIEW -> ConversationStatus.CONVERTED_TO_ORDER;
+            case CONFIRMED, REJECTED -> ConversationStatus.CLOSED;
+            case CANCELLED -> ConversationStatus.IN_PROGRESS;
+        };
+    }
+
     private ConversationSessionResponse toSessionResponse(
             ConversationSession session,
             List<ConversationMessageResponse> messages) {
+        DraftOrder linkedOrder = session.getLinkedDraftOrder();
         return ConversationSessionResponse.builder()
                 .id(session.getId())
                 .channel(session.getChannel())
@@ -889,8 +906,9 @@ public class ConversationServiceImpl implements ConversationService {
                 .customerName(session.getCustomerName())
                 .status(session.getStatus())
                 .assignedTo(session.getAssignedTo())
-                .linkedDraftOrderId(session.getLinkedDraftOrder() != null ? session.getLinkedDraftOrder().getId() : null)
-                .linkedDraftOrderCode(session.getLinkedDraftOrder() != null ? session.getLinkedDraftOrder().getOrderCode() : null)
+                .linkedDraftOrderId(linkedOrder != null ? linkedOrder.getId() : null)
+                .linkedDraftOrderCode(linkedOrder != null ? linkedOrder.getOrderCode() : null)
+                .linkedDraftOrderStatus(linkedOrder != null ? linkedOrder.getStatus() : null)
                 .unreadCount(session.getUnreadCount())
                 .lastMessagePreview(session.getLastMessagePreview())
                 .aiSummary(session.getAiSummary())

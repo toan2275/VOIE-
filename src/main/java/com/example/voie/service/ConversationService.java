@@ -21,10 +21,22 @@ import java.util.List;
 public interface ConversationService {
 
     default PageResponse<ConversationSessionResponse> getConversations(ConversationStatus status, Pageable pageable) {
-        return getConversations(status, null, pageable);
+        return getConversations(status, false, null, pageable);
     }
 
-    PageResponse<ConversationSessionResponse> getConversations(ConversationStatus status, String keyword, Pageable pageable);
+    default PageResponse<ConversationSessionResponse> getConversations(
+            ConversationStatus status,
+            String keyword,
+            Pageable pageable) {
+        return getConversations(status, false, keyword, pageable);
+    }
+
+    PageResponse<ConversationSessionResponse> getConversations(
+            ConversationStatus status,
+            boolean activeOnly,
+            String keyword,
+            Pageable pageable
+    );
 
     ConversationSessionResponse createConversation(CreateConversationRequest request);
 
