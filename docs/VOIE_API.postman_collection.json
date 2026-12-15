@@ -353,10 +353,63 @@
           }
         },
         {
-          "name": "List Post Comments & AI Replies",
+          "name": "List Post Comments & AI Replies (Staff)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/v1/posts/60000000-0000-0000-0000-000000000001/comments?page=0&size=20"
+          }
+        },
+        {
+          "name": "List Public Storefront Comments (/shop)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/posts/60000000-0000-0000-0000-000000000001/public-comments?page=0&size=20"
+          }
+        },
+        {
+          "name": "Approve & Send AI Reply (Staff/Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reply_text\": \"Dạ shop đã lên đơn nháp cho mình, nhân viên sẽ kiểm tra và gửi sớm nhất ạ!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/posts/{{postId}}/comments/{{commentId}}/approve-reply"
+          }
+        },
+        {
+          "name": "Regenerate AI Reply (Staff/Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"use_llm\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/posts/{{postId}}/comments/{{commentId}}/regenerate-reply"
+          }
+        },
+        {
+          "name": "Create Draft Order From Comment (Staff)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/posts/{{postId}}/comments/{{commentId}}/draft-order"
+          }
+        },
+        {
+          "name": "Escalate Comment To Pancake Inbox (Staff)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/posts/{{postId}}/comments/{{commentId}}/escalate-inbox"
           }
         },
         {
@@ -376,6 +429,50 @@
               "raw": "{\n  \"object\": \"page\",\n  \"entry\": [\n    {\n      \"id\": \"page_001\",\n      \"changes\": [\n        {\n          \"field\": \"feed\",\n          \"value\": {\n            \"item\": \"comment\",\n            \"verb\": \"add\",\n            \"comment_id\": \"fb_cmt_001\",\n            \"post_id\": \"fb_post_voie_at01\",\n            \"parent_id\": \"fb_post_voie_at01\",\n            \"message\": \"Áo này giá bao nhiêu và có size XL không shop?\",\n            \"from\": { \"id\": \"user_001\", \"name\": \"Lan Anh\" }\n          }\n        }\n      ]\n    }\n  ]\n}"
             },
             "url": "{{baseUrl}}/api/v1/webhooks/facebook"
+          }
+        }
+      ]
+    },
+    {
+      "name": "H. Channel Configs (Admin)",
+      "item": [
+        {
+          "name": "List Channels (Masked Token)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/channels"
+          }
+        },
+        {
+          "name": "Upsert Channel Config",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"platform\": \"FACEBOOK\",\n  \"page_id\": \"109283746501928\",\n  \"page_name\": \"VOIE Menswear Official\",\n  \"access_token\": \"EAAG_YOUR_PAGE_TOKEN_7890\",\n  \"verify_token\": \"voie_fb_verify_2026\",\n  \"webhook_enabled\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/channels"
+          }
+        },
+        {
+          "name": "Toggle Channel Webhook",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/channels/{{channelId}}/webhook?enabled=true"
+          }
+        },
+        {
+          "name": "Sync Facebook Page Posts & Comments",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/channels/{{channelId}}/sync"
           }
         }
       ]

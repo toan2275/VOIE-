@@ -9,8 +9,11 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface ConversationSessionRepository extends JpaRepository<ConversationSession, String> {
+
+    Optional<ConversationSession> findByExternalThreadId(String externalThreadId);
 
     Page<ConversationSession> findByStatus(ConversationStatus status, Pageable pageable);
 

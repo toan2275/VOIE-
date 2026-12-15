@@ -49,4 +49,7 @@ public class CreateSalePostRequest {
 
     @Builder.Default
     private PostStatus status = PostStatus.PUBLISHED;
+
+    @Builder.Default
+    private Boolean publishToFacebook = false;
 }
