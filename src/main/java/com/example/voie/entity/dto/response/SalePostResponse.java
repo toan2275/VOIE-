@@ -31,6 +31,8 @@ public class SalePostResponse {
     private Boolean autoCreateOrderEnabled;
     private PostStatus status;
     private long commentCount;
+    private long pendingCommentCount;
+    private long orderCommentCount;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

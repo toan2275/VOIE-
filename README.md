@@ -11,7 +11,9 @@ Backend Spring Boot cho **VOIE Portal**, tổ chức theo kiến trúc Layered M
     - **Trợ lý LLM & CSKH (`/api/v1/llm/**`)**: hiểu ý định khách hàng, tư vấn sản phẩm từ Catalog, tóm tắt hội thoại, gợi ý trả lời CSKH và chuẩn hóa teencode kèm Offset Alignment Map (`Gemini` / `OpenAI` / `offline_fallback` kèm `LlmOutputGuard` chống bịa SĐT). LLM chỉ hỗ trợ giao tiếp, không tự chốt/tạo đơn.
     - **AI trích xuất M3 duy nhất (`M3_hybrid_ner_norm`)**: trích xuất 9 trường thực thể, tách đa biến thể, theo dõi đổi ý nhiều lượt (`override_history`), phát hiện hủy đơn (`CANCEL_INTENT`).
   - **Đơn hàng nháp & Khách hàng CRM (`DraftOrderController`, `CustomerController`)**: Tạo đơn nháp liên kết hội thoại nguồn (`source_conversation_id`), duyệt `CONFIRMED`/`REJECTED`/`CANCELLED` kèm `@Version`, trừ/hoàn tồn biến thể an toàn, tự động cập nhật hồ sơ khách quen CRM.
-- **Các module khung mở rộng**: `SalePostController`, `FacebookWebhookController`, `ChannelConfigController`, `UserController`, `RbacController`, `ReportController`, `AuditLogController`, `HitlFeedbackController`.
+  - **Bài đăng Bán áo & Bình luận AI (`SalePostController`)**: Quản lý bài đăng gắn SKU Catalog, phân loại ý định bình luận (`ORDER_INTENT`, `PRODUCT_INQUIRY`, `OUT_OF_CATALOG`, `GENERAL_CHAT`), kế thừa sản phẩm từ bài đăng, gộp bình luận nối tiếp vào đơn nháp chưa chốt và duyệt/gửi phản hồi AI.
+  - **Kênh bán & Webhook Facebook (`ChannelConfigController`, `FacebookWebhookController`)**: Lưu cấu hình Fanpage (mask `access_token`), kiểm tra `hub.verify_token`, xác thực HMAC-SHA256 `X-Hub-Signature-256` (`MessageDigest.isEqual`) và chống tạo đơn trùng theo `external_comment_id`.
+- **Các module khung mở rộng**: `UserController`, `RbacController`, `ReportController`, `AuditLogController`, `HitlFeedbackController`.
 
 ## Công nghệ sử dụng
 - **Java 21** & **Spring Boot 3.5.9**

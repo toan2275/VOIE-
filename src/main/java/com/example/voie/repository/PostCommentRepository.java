@@ -3,9 +3,11 @@ package com.example.voie.repository;
 import com.example.voie.entity.PostComment;
 import com.example.voie.entity.enums.CommentIntent;
 import com.example.voie.entity.enums.CommentReplyStatus;
+import com.example.voie.entity.enums.OrderStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -17,6 +19,38 @@ import java.util.Optional;
 public interface PostCommentRepository extends JpaRepository<PostComment, String> {
 
         Optional<PostComment> findByExternalCommentId(String externalCommentId);
+
+        boolean existsByExternalCommentId(String externalCommentId);
+
+        @Query("""
+                        SELECT c
+                        FROM PostComment c
+                        JOIN FETCH c.draftOrder o
+                        WHERE c.salePost.id = :salePostId
+                          AND c.authorExternalId = :authorExternalId
+                          AND o.status = :orderStatus
+                          AND o.needsManualReview = TRUE
+                        ORDER BY c.createdAt DESC
+                        """)
+        List<PostComment> findUnresolvedOrderCommentsByExternalAuthor(
+                        @Param("salePostId") String salePostId,
+                        @Param("authorExternalId") String authorExternalId,
+                        @Param("orderStatus") OrderStatus orderStatus);
+
+        @Query("""
+                        SELECT c
+                        FROM PostComment c
+                        JOIN FETCH c.draftOrder o
+                        WHERE c.salePost.id = :salePostId
+                          AND LOWER(c.authorName) = LOWER(:authorName)
+                          AND o.status = :orderStatus
+                          AND o.needsManualReview = TRUE
+                        ORDER BY c.createdAt DESC
+                        """)
+        List<PostComment> findUnresolvedOrderCommentsByAuthorName(
+                        @Param("salePostId") String salePostId,
+                        @Param("authorName") String authorName,
+                        @Param("orderStatus") OrderStatus orderStatus);
 
         @Query("""
                         SELECT c
@@ -62,4 +96,55 @@ public interface PostCommentRepository extends JpaRepository<PostComment, String
                         GROUP BY c.salePost.id
                         """)
         List<Object[]> countBySalePostIds(@Param("postIds") List<String> postIds);
+
+        @Query("""
+                        SELECT c.salePost.id, COUNT(c)
+                        FROM PostComment c
+                        WHERE c.salePost.id IN :postIds
+                          AND c.replyStatus IN :pendingStatuses
+                        GROUP BY c.salePost.id
+                        """)
+        List<Object[]> countPendingBySalePostIds(
+                        @Param("postIds") List<String> postIds,
+                        @Param("pendingStatuses") List<CommentReplyStatus> pendingStatuses);
+
+        @Query("""
+                        SELECT c.salePost.id, COUNT(c)
+                        FROM PostComment c
+                        WHERE c.salePost.id IN :postIds
+                          AND c.draftOrder IS NOT NULL
+                        GROUP BY c.salePost.id
+                        """)
+        List<Object[]> countOrderCommentsBySalePostIds(@Param("postIds") List<String> postIds);
+
+        @Query("""
+                        SELECT COUNT(c)
+                        FROM PostComment c
+                        WHERE c.salePost.id = :salePostId
+                          AND c.replyStatus IN :pendingStatuses
+                        """)
+        long countPendingBySalePostId(
+                        @Param("salePostId") String salePostId,
+                        @Param("pendingStatuses") List<CommentReplyStatus> pendingStatuses);
+
+        @Query("""
+                        SELECT COUNT(c)
+                        FROM PostComment c
+                        WHERE c.salePost.id = :salePostId
+                          AND c.draftOrder IS NOT NULL
+                        """)
+        long countOrderCommentsBySalePostId(@Param("salePostId") String salePostId);
+
+        @Modifying(flushAutomatically = true, clearAutomatically = true)
+        @Query("""
+                        UPDATE PostComment c
+                        SET c.parentComment = NULL
+                        WHERE c.salePost.id = :salePostId
+                          AND c.parentComment IS NOT NULL
+                        """)
+        void clearParentLinksBySalePostId(@Param("salePostId") String salePostId);
+
+        @Modifying(clearAutomatically = true)
+        @Query("DELETE FROM PostComment c WHERE c.salePost.id = :salePostId")
+        void deleteAllBySalePostId(@Param("salePostId") String salePostId);
 }

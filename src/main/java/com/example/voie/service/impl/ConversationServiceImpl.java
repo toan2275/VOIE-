@@ -3,11 +3,18 @@ package com.example.voie.service.impl;
 import com.example.voie.entity.ConversationMessage;
 import com.example.voie.entity.ConversationSession;
 import com.example.voie.entity.Customer;
+import com.example.voie.entity.DraftOrder;
+import com.example.voie.entity.DraftOrderItem;
+import com.example.voie.entity.PostComment;
+import com.example.voie.entity.Product;
+import com.example.voie.entity.SalePost;
 import com.example.voie.entity.dto.request.AppendConversationMessageRequest;
 import com.example.voie.entity.dto.request.AssistConversationRequest;
 import com.example.voie.entity.dto.request.CreateConversationRequest;
 import com.example.voie.entity.dto.request.ExtractTurnsRequest;
 import com.example.voie.entity.dto.request.LlmOptionsRequest;
+import com.example.voie.entity.dto.request.OpenShopInboxRequest;
+import com.example.voie.entity.dto.request.SendShopInboxMessageRequest;
 import com.example.voie.entity.dto.request.TurnInputRequest;
 import com.example.voie.entity.dto.request.UpdateConversationStatusRequest;
 import com.example.voie.entity.dto.response.ConversationAiAssistResponse;
@@ -15,18 +22,25 @@ import com.example.voie.entity.dto.response.ConversationAiWorkspaceResponse;
 import com.example.voie.entity.dto.response.ConversationMessageResponse;
 import com.example.voie.entity.dto.response.ConversationSessionResponse;
 import com.example.voie.entity.dto.response.FieldResultResponse;
+import com.example.voie.entity.dto.response.LineOrderItemResponse;
 import com.example.voie.entity.dto.response.MultiTurnExtractResponse;
 import com.example.voie.entity.dto.response.PageResponse;
+import com.example.voie.entity.dto.response.ShopInboxSessionResponse;
+import com.example.voie.entity.enums.CommentReplyStatus;
 import com.example.voie.entity.enums.ConversationStatus;
 import com.example.voie.entity.enums.ExtractionMethod;
 import com.example.voie.entity.enums.FieldStatus;
 import com.example.voie.entity.enums.MessageSenderType;
+import com.example.voie.entity.enums.OrderStatus;
+import com.example.voie.entity.enums.PostPlatform;
 import com.example.voie.exception.BadRequestException;
 import com.example.voie.exception.ErrorCode;
 import com.example.voie.exception.NotFoundException;
 import com.example.voie.repository.ConversationMessageRepository;
 import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.CustomerRepository;
+import com.example.voie.repository.PostCommentRepository;
+import com.example.voie.repository.SalePostRepository;
 import com.example.voie.security.SecurityUtils;
 import com.example.voie.service.ConversationService;
 import com.example.voie.service.ExtractionService;
@@ -41,9 +55,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -60,6 +77,8 @@ public class ConversationServiceImpl implements ConversationService {
     private final ConversationSessionRepository conversationRepository;
     private final ConversationMessageRepository messageRepository;
     private final CustomerRepository customerRepository;
+    private final PostCommentRepository postCommentRepository;
+    private final SalePostRepository salePostRepository;
     private final ExtractionService extractionService;
     private final LlmAssistantService llmAssistantService;
     private final ObjectMapper objectMapper;
@@ -263,6 +282,8 @@ public class ConversationServiceImpl implements ConversationService {
                 .llm(llmOptions)
                 .build());
 
+        applyInheritedPostProductToExtraction(session, m3Extraction);
+
         ConversationAiAssistResponse llmAssist = llmAssistantService.assistConversation(
                 AssistConversationRequest.builder()
                         .conversationId(session.getId())
@@ -298,6 +319,521 @@ public class ConversationServiceImpl implements ConversationService {
                 .llmAssist(llmAssist)
                 .m3Extraction(m3Extraction)
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public ConversationSessionResponse openOrReuseConversationFromComment(SalePost post, PostComment comment) {
+        ConversationSession session = ensureCommentConversationEntity(post, comment);
+        return getConversationById(session.getId());
+    }
+
+    @Override
+    @Transactional
+    public void syncCommentReplyToConversation(PostComment comment, String replyText) {
+        if (comment == null || replyText == null || replyText.isBlank()) {
+            return;
+        }
+        String threadKey = "POST-CMT-" + comment.getId();
+        conversationRepository.findByExternalThreadId(threadKey).ifPresent(session ->
+                appendApprovedCommentReplyIfMissing(session, replyText, comment.getRepliedAt())
+        );
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse openOrGetCommentShopInbox(SalePost post, PostComment comment) {
+        ConversationSession session = ensureCommentConversationEntity(post, comment);
+        return toShopInboxResponse(session, post, comment.getId(), null);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse sendCommentShopInboxMessage(
+            SalePost post,
+            PostComment comment,
+            SendShopInboxMessageRequest request) {
+        ConversationSession session = ensureCommentConversationEntity(post, comment);
+        session = appendCustomerTurnAndRunAi(session, post, request.getAuthorName(), request.getMessageText());
+        return toShopInboxResponse(session, post, comment.getId(), null);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse openOrGetDirectShopInbox(SalePost post, OpenShopInboxRequest request) {
+        String cleanToken = normalizeThreadToken(request != null ? request.getThreadToken() : null);
+        if (cleanToken == null) {
+            cleanToken = generateThreadToken();
+        }
+        String customerName = request != null ? trimToNull(request.getCustomerName()) : null;
+        ConversationSession session = ensureDirectShopConversationEntity(post, cleanToken, customerName);
+
+        String initialMsg = request != null ? trimToNull(request.getInitialMessage()) : null;
+        if (initialMsg != null) {
+            session = appendCustomerTurnAndRunAi(session, post, customerName, initialMsg);
+        }
+        return toShopInboxResponse(session, post, null, cleanToken);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ShopInboxSessionResponse getDirectShopInbox(SalePost post, String threadToken) {
+        String cleanToken = normalizeThreadToken(threadToken);
+        if (cleanToken == null) {
+            throw new BadRequestException("Thiếu mã phiên chat Inbox", ErrorCode.COM_013);
+        }
+        String threadKey = buildDirectThreadKey(post.getId(), cleanToken);
+        ConversationSession session = conversationRepository.findByExternalThreadId(threadKey)
+                .orElseThrow(() -> new NotFoundException("Chưa tìm thấy phiên chat Inbox này", ErrorCode.COM_004));
+        return toShopInboxResponse(session, post, null, cleanToken);
+    }
+
+    @Override
+    @Transactional
+    public ShopInboxSessionResponse sendDirectShopInboxMessage(SalePost post, SendShopInboxMessageRequest request) {
+        String cleanToken = normalizeThreadToken(request.getThreadToken());
+        if (cleanToken == null) {
+            cleanToken = generateThreadToken();
+        }
+        ConversationSession session = ensureDirectShopConversationEntity(
+                post,
+                cleanToken,
+                trimToNull(request.getAuthorName())
+        );
+        session = appendCustomerTurnAndRunAi(session, post, request.getAuthorName(), request.getMessageText());
+        return toShopInboxResponse(session, post, null, cleanToken);
+    }
+
+    private ConversationSession ensureCommentConversationEntity(SalePost post, PostComment comment) {
+        String threadKey = "POST-CMT-" + comment.getId();
+        Optional<ConversationSession> existingOpt = conversationRepository.findByExternalThreadId(threadKey);
+        if (existingOpt.isPresent()) {
+            ConversationSession existing = existingOpt.get();
+            boolean changed = false;
+            if (existing.getLinkedDraftOrder() == null && comment.getDraftOrder() != null) {
+                existing.setLinkedDraftOrder(comment.getDraftOrder());
+                if (comment.getDraftOrder().getStatus() == OrderStatus.CONFIRMED) {
+                    existing.setStatus(ConversationStatus.CONVERTED_TO_ORDER);
+                }
+                existing = conversationRepository.save(existing);
+                changed = true;
+            }
+            if (comment.getReplyStatus() == CommentReplyStatus.REPLIED
+                    && comment.getAiReplyText() != null
+                    && !comment.getAiReplyText().isBlank()) {
+                boolean added = appendApprovedCommentReplyIfMissing(
+                        existing,
+                        comment.getAiReplyText(),
+                        comment.getRepliedAt()
+                );
+                if (added) {
+                    changed = true;
+                }
+            }
+            if (changed || existing.getAiSuggestedReply() == null
+                    || existing.getAiSuggestedReply().contains("nhiều dòng áo")) {
+                tryRunAiAssistSafely(existing.getId(), false);
+                return findSessionOrThrow(existing.getId());
+            }
+            return existing;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        DraftOrder linkedOrder = comment.getDraftOrder();
+        ConversationStatus initialStatus = linkedOrder != null && linkedOrder.getStatus() == OrderStatus.CONFIRMED
+                ? ConversationStatus.CONVERTED_TO_ORDER
+                : ConversationStatus.IN_PROGRESS;
+        String channel = comment.getPlatform() == PostPlatform.FACEBOOK ? "FACEBOOK" : "PANCAKE";
+        String customerName = comment.getAuthorName() != null && !comment.getAuthorName().isBlank()
+                ? comment.getAuthorName().trim()
+                : "Khách bình luận";
+
+        boolean hasApprovedReply = comment.getReplyStatus() == CommentReplyStatus.REPLIED
+                && comment.getAiReplyText() != null
+                && !comment.getAiReplyText().isBlank();
+        String previewText = hasApprovedReply ? comment.getAiReplyText() : comment.getCommentText();
+
+        ConversationSession session = ConversationSession.builder()
+                .channel(channel)
+                .externalThreadId(threadKey)
+                .customerName(customerName)
+                .status(initialStatus)
+                .assignedTo(SecurityUtils.getCurrentUsername())
+                .linkedDraftOrder(linkedOrder)
+                .unreadCount(0)
+                .lastMessageAt(now)
+                .lastMessagePreview(truncate(previewText, 240))
+                .build();
+
+        if (linkedOrder != null && linkedOrder.getPhone() != null) {
+            tryAttachCustomerByPhone(session, linkedOrder.getPhone());
+        }
+        tryAttachCustomerByText(session, comment.getCommentText());
+        session = conversationRepository.save(session);
+
+        String postContextText = "Chuyển từ bài đăng " + post.getPostCode() + ": "
+                + (post.getProduct() != null ? post.getProduct().getName() : post.getTitle());
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.SYSTEM)
+                .senderName("VOIE Sale Posts")
+                .messageText(truncate(postContextText, 4000))
+                .isAiSuggested(false)
+                .sentAt(now.minusSeconds(2))
+                .build());
+
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.CUSTOMER)
+                .senderName(customerName)
+                .messageText(truncate(comment.getCommentText(), 4000))
+                .intent(comment.getIntent() != null ? comment.getIntent().name() : null)
+                .isAiSuggested(false)
+                .sentAt(now.minusSeconds(1))
+                .build());
+
+        if (hasApprovedReply) {
+            messageRepository.save(ConversationMessage.builder()
+                    .conversation(session)
+                    .senderType(MessageSenderType.STAFF)
+                    .senderName("VOIE Shop")
+                    .messageText(truncate(comment.getAiReplyText(), 4000))
+                    .isAiSuggested(true)
+                    .sentAt(now)
+                    .build());
+        }
+
+        tryRunAiAssistSafely(session.getId(), false);
+        return findSessionOrThrow(session.getId());
+    }
+
+    private ConversationSession ensureDirectShopConversationEntity(
+            SalePost post,
+            String threadToken,
+            String customerName) {
+        String threadKey = buildDirectThreadKey(post.getId(), threadToken);
+        Optional<ConversationSession> existingOpt = conversationRepository.findByExternalThreadId(threadKey);
+        if (existingOpt.isPresent()) {
+            ConversationSession existing = existingOpt.get();
+            if (customerName != null && ("Khách VOIE Shop".equals(existing.getCustomerName())
+                    || "Khách hàng".equals(existing.getCustomerName()))) {
+                existing.setCustomerName(customerName);
+                existing = conversationRepository.save(existing);
+            }
+            ensureDirectWelcomeTurnIfEmpty(existing, post);
+            return findSessionOrThrow(existing.getId());
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        String resolvedCustomer = customerName != null ? customerName : "Khách VOIE Shop";
+        String postContextText = "Khách nhắn Inbox từ bài đăng " + post.getPostCode() + ": "
+                + (post.getProduct() != null ? post.getProduct().getName() : post.getTitle());
+
+        ConversationSession session = conversationRepository.save(ConversationSession.builder()
+                .channel("PANCAKE")
+                .externalThreadId(threadKey)
+                .customerName(resolvedCustomer)
+                .status(ConversationStatus.OPEN)
+                .unreadCount(0)
+                .lastMessageAt(now)
+                .lastMessagePreview(truncate(postContextText, 240))
+                .build());
+
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.SYSTEM)
+                .senderName("VOIE Store")
+                .messageText(truncate(postContextText, 4000))
+                .isAiSuggested(false)
+                .sentAt(now.minusSeconds(1))
+                .build());
+
+        ensureDirectWelcomeTurnIfEmpty(session, post);
+        return findSessionOrThrow(session.getId());
+    }
+
+    private void ensureDirectWelcomeTurnIfEmpty(ConversationSession session, SalePost post) {
+        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        boolean hasHumanOrStaffTurn = current.stream()
+                .anyMatch(msg -> msg.getSenderType() != MessageSenderType.SYSTEM);
+        if (hasHumanOrStaffTurn) {
+            return;
+        }
+        String productLabel = post.getProduct() != null ? post.getProduct().getName() : post.getTitle();
+        String customerLabel = session.getCustomerName() != null && !"Khách VOIE Shop".equals(session.getCustomerName())
+                ? " " + session.getCustomerName()
+                : "";
+        String welcomeText = String.format(
+                "Dạ chào%s, em là Trợ lý AI VOIE Shop! Mình đang quan tâm mẫu %s (%s) — anh/chị nhắn giúp em màu sắc, size áo hoặc SĐT & địa chỉ nhận hàng để shop tư vấn và lên đơn ngay ạ.",
+                customerLabel,
+                productLabel,
+                post.getPostCode()
+        );
+        LocalDateTime now = LocalDateTime.now();
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.STAFF)
+                .senderName("Trợ lý AI VOIE")
+                .messageText(welcomeText)
+                .isAiSuggested(true)
+                .sentAt(now)
+                .build());
+        session.setLastMessageAt(now);
+        session.setLastMessagePreview(truncate(welcomeText, 240));
+        conversationRepository.save(session);
+    }
+
+    private boolean appendApprovedCommentReplyIfMissing(
+            ConversationSession session,
+            String replyText,
+            LocalDateTime repliedAt) {
+        String cleanReply = trimToNull(replyText);
+        if (cleanReply == null) {
+            return false;
+        }
+        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        boolean alreadyPresent = current.stream()
+                .anyMatch(msg -> msg.getSenderType() == MessageSenderType.STAFF
+                        && cleanReply.equals(trimToNull(msg.getMessageText())));
+        if (alreadyPresent) {
+            return false;
+        }
+
+        LocalDateTime candidateTime = repliedAt != null ? repliedAt : LocalDateTime.now();
+        if (!current.isEmpty()) {
+            LocalDateTime lastSent = current.get(current.size() - 1).getSentAt();
+            boolean hasLaterCustomerFollowUp = current.stream()
+                    .skip(2)
+                    .anyMatch(msg -> msg.getSenderType() == MessageSenderType.CUSTOMER);
+            if (!hasLaterCustomerFollowUp && lastSent != null && !candidateTime.isAfter(lastSent)) {
+                candidateTime = lastSent.plusSeconds(1);
+            }
+        }
+
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.STAFF)
+                .senderName("VOIE Shop")
+                .messageText(truncate(cleanReply, 4000))
+                .isAiSuggested(true)
+                .sentAt(candidateTime)
+                .build());
+
+        if (session.getLastMessageAt() == null || !candidateTime.isBefore(session.getLastMessageAt())) {
+            session.setLastMessageAt(candidateTime);
+            session.setLastMessagePreview(truncate(cleanReply, 240));
+            conversationRepository.save(session);
+        }
+        return true;
+    }
+
+    private ConversationSession appendCustomerTurnAndRunAi(
+            ConversationSession session,
+            SalePost post,
+            String authorName,
+            String messageText) {
+        String cleanAuthor = trimToNull(authorName);
+        if (cleanAuthor != null && ("Khách VOIE Shop".equals(session.getCustomerName())
+                || "Khách hàng".equals(session.getCustomerName()))) {
+            session.setCustomerName(cleanAuthor);
+            session = conversationRepository.save(session);
+        }
+
+        AppendConversationMessageRequest msgReq = new AppendConversationMessageRequest();
+        msgReq.setSenderType(MessageSenderType.CUSTOMER);
+        msgReq.setSenderName(cleanAuthor != null ? cleanAuthor : session.getCustomerName());
+        msgReq.setMessageText(messageText);
+        msgReq.setIsAiSuggested(false);
+        appendMessage(session.getId(), msgReq);
+
+        try {
+            ConversationAiWorkspaceResponse workspace = runAiAssist(session.getId(), null, true, null);
+            String aiReply = workspace != null && workspace.getLlmAssist() != null
+                    ? trimToNull(workspace.getLlmAssist().getSuggestedReply())
+                    : null;
+            boolean autoReplyEnabled = post == null || Boolean.TRUE.equals(post.getAutoReplyEnabled());
+            if (aiReply != null && autoReplyEnabled) {
+                ConversationSession refreshed = findSessionOrThrow(session.getId());
+                LocalDateTime replyAt = LocalDateTime.now();
+                messageRepository.save(ConversationMessage.builder()
+                        .conversation(refreshed)
+                        .senderType(MessageSenderType.STAFF)
+                        .senderName("Trợ lý AI VOIE")
+                        .messageText(truncate(aiReply, 4000))
+                        .isAiSuggested(true)
+                        .sentAt(replyAt)
+                        .build());
+                refreshed.setLastMessageAt(replyAt);
+                refreshed.setLastMessagePreview(truncate(aiReply, 240));
+                conversationRepository.save(refreshed);
+            }
+        } catch (Exception ex) {
+            log.warn("Auto AI assist/reply skipped for conversation {}: {}", session.getId(), ex.getMessage());
+        }
+        return findSessionOrThrow(session.getId());
+    }
+
+    private void applyInheritedPostProductToExtraction(
+            ConversationSession session,
+            MultiTurnExtractResponse m3Extraction) {
+        if (m3Extraction == null) {
+            return;
+        }
+        Map<String, FieldResultResponse> fields = m3Extraction.getFields() != null
+                ? new LinkedHashMap<>(m3Extraction.getFields())
+                : new LinkedHashMap<>();
+        FieldResultResponse currentItem = fields.get("ITEM");
+        if (currentItem != null && currentItem.getStatus() == FieldStatus.FOUND) {
+            return;
+        }
+
+        Product inheritedProduct = resolveInheritedPostProduct(session);
+        DraftOrderItem fallbackOrderItem = resolveLinkedOrderFirstItem(session);
+        String resolvedSku = inheritedProduct != null
+                ? inheritedProduct.getSku()
+                : (fallbackOrderItem != null ? fallbackOrderItem.getSku() : null);
+        String resolvedName = inheritedProduct != null
+                ? inheritedProduct.getName()
+                : (fallbackOrderItem != null ? fallbackOrderItem.getRawProductText() : null);
+        String resolvedCat = inheritedProduct != null && inheritedProduct.getCategory() != null
+                ? inheritedProduct.getCategory().getCategoryCode()
+                : (fallbackOrderItem != null ? fallbackOrderItem.getCategoryCode() : null);
+
+        if (resolvedSku == null || resolvedName == null) {
+            return;
+        }
+
+        fields.put("ITEM", FieldResultResponse.builder()
+                .status(FieldStatus.FOUND)
+                .value(resolvedName)
+                .normalizedValue(resolvedSku)
+                .build());
+        m3Extraction.setFields(fields);
+
+        List<LineOrderItemResponse> lineItems = m3Extraction.getLineItems() != null
+                ? new ArrayList<>(m3Extraction.getLineItems())
+                : new ArrayList<>();
+        if (lineItems.isEmpty()) {
+            FieldResultResponse color = fields.get("ATTR_COLOR");
+            FieldResultResponse size = fields.get("ATTR_SIZE");
+            FieldResultResponse qty = fields.get("QTY");
+            lineItems.add(LineOrderItemResponse.builder()
+                    .lineNo(1)
+                    .sku(resolvedSku)
+                    .categoryCode(resolvedCat)
+                    .rawProductText(resolvedName)
+                    .item(resolvedName)
+                    .itemStatus(FieldStatus.FOUND)
+                    .attrColor(color != null ? color.getValue() : null)
+                    .colorStatus(color != null ? color.getStatus() : FieldStatus.MISSING)
+                    .attrSize(size != null ? size.getValue() : null)
+                    .sizeStatus(size != null ? size.getStatus() : FieldStatus.MISSING)
+                    .qtyStatus(qty != null ? qty.getStatus() : FieldStatus.MISSING)
+                    .build());
+        } else {
+            for (LineOrderItemResponse line : lineItems) {
+                if (line.getItemStatus() != FieldStatus.FOUND && line.getSku() == null) {
+                    line.setSku(resolvedSku);
+                    line.setCategoryCode(resolvedCat);
+                    line.setRawProductText(resolvedName);
+                    line.setItem(resolvedName);
+                    line.setItemStatus(FieldStatus.FOUND);
+                }
+            }
+        }
+        m3Extraction.setLineItems(lineItems);
+    }
+
+    private Product resolveInheritedPostProduct(ConversationSession session) {
+        String threadId = session.getExternalThreadId();
+        if (threadId == null || threadId.isBlank()) {
+            return null;
+        }
+        if (threadId.startsWith("POST-CMT-")) {
+            String commentId = threadId.substring("POST-CMT-".length());
+            return postCommentRepository.findWithDetailsById(commentId)
+                    .map(PostComment::getSalePost)
+                    .map(SalePost::getProduct)
+                    .orElse(null);
+        }
+        if (threadId.startsWith("SHOP-DIRECT-") && threadId.length() >= 48) {
+            String postId = threadId.substring("SHOP-DIRECT-".length(), "SHOP-DIRECT-".length() + 36);
+            return salePostRepository.findByIdWithProduct(postId)
+                    .map(SalePost::getProduct)
+                    .orElse(null);
+        }
+        return null;
+    }
+
+    private DraftOrderItem resolveLinkedOrderFirstItem(ConversationSession session) {
+        DraftOrder order = session.getLinkedDraftOrder();
+        if (order == null || order.getItems() == null || order.getItems().isEmpty()) {
+            return null;
+        }
+        return order.getItems().stream()
+                .filter(it -> it.getSku() != null && !it.getSku().isBlank())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private void tryRunAiAssistSafely(String conversationId, boolean useLlm) {
+        try {
+            runAiAssist(conversationId, null, useLlm, null);
+        } catch (Exception ex) {
+            log.warn("Auto AI assist skipped for conversation {}: {}", conversationId, ex.getMessage());
+        }
+    }
+
+    private ShopInboxSessionResponse toShopInboxResponse(
+            ConversationSession session,
+            SalePost post,
+            String commentId,
+            String threadToken) {
+        List<ShopInboxSessionResponse.ShopInboxMessageItem> messages = messageRepository
+                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .stream()
+                .map(msg -> ShopInboxSessionResponse.ShopInboxMessageItem.builder()
+                        .id(msg.getId())
+                        .senderType(msg.getSenderType())
+                        .senderName(msg.getSenderName())
+                        .messageText(msg.getMessageText())
+                        .sentAt(msg.getSentAt())
+                        .build())
+                .toList();
+
+        return ShopInboxSessionResponse.builder()
+                .conversationId(session.getId())
+                .threadToken(threadToken)
+                .salePostId(post.getId())
+                .commentId(commentId)
+                .postCode(post.getPostCode())
+                .postTitle(post.getTitle())
+                .customerName(session.getCustomerName())
+                .status(session.getStatus())
+                .linkedDraftOrderCode(session.getLinkedDraftOrder() != null
+                        ? session.getLinkedDraftOrder().getOrderCode()
+                        : null)
+                .messages(messages)
+                .build();
+    }
+
+    private static String normalizeThreadToken(String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) {
+            return null;
+        }
+        String sanitized = rawToken.trim().replaceAll("[^A-Za-z0-9_-]", "");
+        if (sanitized.isEmpty()) {
+            return null;
+        }
+        return sanitized.length() > 36 ? sanitized.substring(0, 36) : sanitized;
+    }
+
+    private static String generateThreadToken() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    }
+
+    private static String buildDirectThreadKey(String postId, String token) {
+        return "SHOP-DIRECT-" + postId + "-" + token;
     }
 
     private ConversationSession findSessionOrThrow(String id) {

@@ -112,6 +112,10 @@ public class SecurityConfig {
                         ).permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/posts/*/comments",
+                                "/api/v1/posts/*/comments/*/shop-inbox",
+                                "/api/v1/posts/*/comments/*/shop-inbox/messages",
+                                "/api/v1/posts/*/shop-inbox",
+                                "/api/v1/posts/*/shop-inbox/messages",
                                 "/api/v1/webhooks/facebook"
                         ).permitAll()
                         .requestMatchers(

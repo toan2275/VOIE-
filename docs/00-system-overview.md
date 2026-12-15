@@ -18,7 +18,9 @@
       - Trợ lý LLM & CSKH (`LlmController` `/api/v1/llm/**`): hiểu ý định, chuẩn hóa teencode kèm Offset Alignment Map, tư vấn sản phẩm Catalog, tóm tắt hội thoại, gợi ý phản hồi CSKH (`Gemini` / `OpenAI` / `offline_fallback` an toàn với Guard chống bịa SĐT). **LLM tuyệt đối không tự xác nhận hay tạo đơn hàng (`can_auto_create_order = false`).**
       - AI trích xuất M3 duy nhất (`ExtractionController` `/api/v1/extract`, `/api/v1/extract-turns`, engine `M3_hybrid_ner_norm`): bóc tách thực thể có cấu trúc (`ITEM`, `ATTR_COLOR`, `ATTR_SIZE`, `QTY`, `NAME`, `PHONE`, `ADDR`, `TIME`, `PRICE_NOTE`), phát hiện thiếu/mơ hồ/ngoài catalog, tách đa biến thể, theo dõi đổi ý nhiều lượt và phát hiện ý định hủy đơn (`CANCEL_INTENT`).
     - Quản lý Đơn hàng nháp & HITL + Customers CRM (`DraftOrderController`, `CustomerController`): kiểm duyệt `@Version`, trừ tồn `Math.max(0, stock - qty)` & cảnh báo `[OUT_OF_STOCK_WARNING]` khi chốt, hoàn tồn khi hủy đơn đã chốt, tự động cập nhật hồ sơ khách quen CRM.
-  - **Khung mở rộng sau**: `SalePostController` (Comment AI), `FacebookWebhookController` (Webhook Pancake/Facebook live), `ReportController`, `AuditLogController`, `HitlFeedbackController`.
+    - Bài đăng Bán áo & Bình luận AI (`SalePostController` `/api/v1/posts/**`): gắn SKU Catalog, phân loại ý định bình luận (`ORDER_INTENT`, `PRODUCT_INQUIRY`, `OUT_OF_CATALOG`, `GENERAL_CHAT`), kế thừa ngữ cảnh sản phẩm từ bài đăng, gộp bình luận nối tiếp vào đơn nháp còn thiếu thông tin, sinh & duyệt phản hồi AI (nội bộ / Facebook Graph API).
+    - Kênh bán hàng & Webhook Facebook (`ChannelConfigController`, `FacebookWebhookController`): cấu hình Fanpage + che token bảo mật (`EAAG...****7890`), xác minh `hub.verify_token` (`403 FB_002`), xác thực HMAC-SHA256 `X-Hub-Signature-256` chống timing attack (`MessageDigest.isEqual`) và idempotency theo `external_comment_id`.
+  - **Khung mở rộng sau**: `ReportController`, `AuditLogController`, `HitlFeedbackController`, `UserController`, `RbacController`.
 
 ## 2) Technology Stack (`pom.xml`)
 - Java 21, Spring Boot 3.5.9
