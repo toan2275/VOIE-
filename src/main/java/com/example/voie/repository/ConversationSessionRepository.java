@@ -19,18 +19,40 @@ public interface ConversationSessionRepository extends JpaRepository<Conversatio
 
     List<ConversationSession> findByLinkedDraftOrder_Id(String draftOrderId);
 
-    @Query("""
+    @Query(value = """
             SELECT c
             FROM ConversationSession c
+            LEFT JOIN FETCH c.linkedDraftOrder d
             WHERE (:status IS NULL OR c.status = :status)
+              AND (:activeOnly = false
+                   OR c.status IN (com.example.voie.entity.enums.ConversationStatus.OPEN,
+                                   com.example.voie.entity.enums.ConversationStatus.IN_PROGRESS)
+                   OR c.unreadCount > 0)
               AND (:keyword IS NULL OR :keyword = ''
                    OR LOWER(c.customerName) LIKE LOWER(CONCAT('%', :keyword, '%'))
                    OR LOWER(COALESCE(c.lastMessagePreview, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                   OR LOWER(COALESCE(c.externalThreadId, '')) LIKE LOWER(CONCAT('%', :keyword, '%')))
+                   OR LOWER(COALESCE(c.externalThreadId, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(COALESCE(d.orderCode, '')) LIKE LOWER(CONCAT('%', :keyword, '%')))
             ORDER BY c.lastMessageAt DESC, c.createdAt DESC
+            """,
+            countQuery = """
+            SELECT COUNT(c)
+            FROM ConversationSession c
+            LEFT JOIN c.linkedDraftOrder d
+            WHERE (:status IS NULL OR c.status = :status)
+              AND (:activeOnly = false
+                   OR c.status IN (com.example.voie.entity.enums.ConversationStatus.OPEN,
+                                   com.example.voie.entity.enums.ConversationStatus.IN_PROGRESS)
+                   OR c.unreadCount > 0)
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(c.customerName) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(COALESCE(c.lastMessagePreview, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(COALESCE(c.externalThreadId, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(COALESCE(d.orderCode, '')) LIKE LOWER(CONCAT('%', :keyword, '%')))
             """)
     Page<ConversationSession> searchConversations(
             @Param("status") ConversationStatus status,
+            @Param("activeOnly") boolean activeOnly,
             @Param("keyword") String keyword,
             Pageable pageable
     );

@@ -1,6 +1,7 @@
 package com.example.voie.entity.dto.response;
 
 import com.example.voie.entity.enums.ConversationStatus;
+import com.example.voie.entity.enums.OrderStatus;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -28,6 +29,7 @@ public class ConversationSessionResponse {
     private String assignedTo;
     private String linkedDraftOrderId;
     private String linkedDraftOrderCode;
+    private OrderStatus linkedDraftOrderStatus;
     private Integer unreadCount;
     private String lastMessagePreview;
     private String aiSummary;

@@ -45,13 +45,16 @@ public class ConversationController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('PERM_ORDER_READ')")
-    @Operation(summary = "List persisted Pancake conversation threads with optional status & keyword filter")
+    @Operation(summary = "List persisted Pancake conversation threads with optional active queue, status & keyword filter")
     public BaseResponse<PageResponse<ConversationSessionResponse>> getConversations(
             @RequestParam(required = false) ConversationStatus status,
+            @RequestParam(required = false) Boolean activeOnly,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return BaseResponse.success(conversationService.getConversations(status, keyword, PageRequest.of(page, size)));
+        boolean effectiveActiveOnly = Boolean.TRUE.equals(activeOnly);
+        return BaseResponse.success(
+                conversationService.getConversations(status, effectiveActiveOnly, keyword, PageRequest.of(page, size)));
     }
 
     @PostMapping
