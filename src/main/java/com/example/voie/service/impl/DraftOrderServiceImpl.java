@@ -157,13 +157,6 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             order.setCancelledBy(actor);
             order.setCancelledAt(now);
             order.setNeedsManualReview(false);
-            List<ConversationSession> linkedSessions = conversationSessionRepository.findByLinkedDraftOrder_Id(order.getId());
-            for (ConversationSession session : linkedSessions) {
-                if (session.getStatus() == ConversationStatus.CONVERTED_TO_ORDER) {
-                    session.setStatus(ConversationStatus.IN_PROGRESS);
-                    conversationSessionRepository.save(session);
-                }
-            }
         } else if (targetStatus == OrderStatus.REJECTED) {
             if (isNonBlank(request.getNote())) {
                 order.setOrderNote(request.getNote().trim());
@@ -176,7 +169,27 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         order.setReviewedAt(now);
 
         DraftOrder saved = draftOrderRepository.save(order);
+        syncLinkedConversationsOnOrderReview(saved, targetStatus);
         return draftOrderMapper.toResponse(saved);
+    }
+
+    private void syncLinkedConversationsOnOrderReview(DraftOrder order, OrderStatus targetStatus) {
+        List<ConversationSession> linkedSessions = conversationSessionRepository.findByLinkedDraftOrder_Id(order.getId());
+        if (linkedSessions.isEmpty()) {
+            return;
+        }
+        for (ConversationSession session : linkedSessions) {
+            if (targetStatus == OrderStatus.CONFIRMED || targetStatus == OrderStatus.REJECTED) {
+                session.setStatus(ConversationStatus.CLOSED);
+                session.setUnreadCount(0);
+                conversationSessionRepository.save(session);
+            } else if (targetStatus == OrderStatus.CANCELLED
+                    && (session.getStatus() == ConversationStatus.CONVERTED_TO_ORDER
+                        || session.getStatus() == ConversationStatus.CLOSED)) {
+                session.setStatus(ConversationStatus.IN_PROGRESS);
+                conversationSessionRepository.save(session);
+            }
+        }
     }
 
     private DraftOrder buildDraftOrderEntity(CreateDraftOrderRequest request) {

@@ -88,13 +88,19 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
         JsonNode orderJson = objectMapper.readTree(orderRes.getResponse().getContentAsString());
         String orderId = orderJson.path("data").path("id").asText();
 
-        // Conversation automatically links order & transitions to CONVERTED_TO_ORDER
+        // Conversation automatically links order & transitions to CONVERTED_TO_ORDER (PENDING_REVIEW)
         performGet("/api/v1/conversations-inbox/" + conversationId, adminToken)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CONVERTED_TO_ORDER"))
-                .andExpect(jsonPath("$.data.linked_draft_order_id").value(orderId));
+                .andExpect(jsonPath("$.data.linked_draft_order_id").value(orderId))
+                .andExpect(jsonPath("$.data.linked_draft_order_status").value("PENDING_REVIEW"));
 
-        // 7. HITL Confirm -> CONFIRMED (auto-creates real CRM customer), then Cancel -> CANCELLED with reason
+        // Active queue hides converted threads waiting for order review
+        performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_elements").value(0));
+
+        // 7. HITL Confirm -> CONFIRMED moves conversation to CLOSED (out of active queue, into archive)
         performPatch("/api/v1/orders/" + orderId + "/review", Map.of(
                 "status", "CONFIRMED",
                 "note", "Đã gọi xác nhận"
@@ -103,10 +109,24 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.data.order_note", containsString("Đã gọi xác nhận")));
 
+        performGet("/api/v1/conversations-inbox/" + conversationId, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CLOSED"))
+                .andExpect(jsonPath("$.data.linked_draft_order_status").value("CONFIRMED"));
+
+        performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_elements").value(0));
+
+        performGet("/api/v1/conversations-inbox?status=CLOSED&keyword=Minh", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_elements").value(1));
+
         performGet("/api/v1/customers?keyword=0912345678", adminToken)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total_elements").value(1));
 
+        // 8. Cancel confirmed order -> CANCELLED reopens conversation to IN_PROGRESS in active queue
         performPatch("/api/v1/orders/" + orderId + "/review", Map.of(
                 "status", "CANCELLED",
                 "note", "Khách báo đổi ý"
@@ -114,5 +134,63 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.data.cancel_reason").value("Khách báo đổi ý"));
+
+        performGet("/api/v1/conversations-inbox/" + conversationId, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.data.linked_draft_order_status").value("CANCELLED"));
+
+        performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_elements").value(1));
+
+        // 9. Second DraftOrder rejected -> REJECTED closes linked conversation & removes from active queue
+        MvcResult rejectedOrderRes = performPost("/api/v1/orders", Map.of(
+                "raw_message", "Đơn test bị từ chối",
+                "customer_name", "Hoàng Minh Anh",
+                "phone", "0912345678",
+                "shipping_address", "12 Nguyễn Trãi Hà Nội",
+                "source_conversation_id", conversationId,
+                "extraction_engine", "M3_hybrid_ner_norm",
+                "items", List.of(Map.of(
+                        "sku", "PL-01",
+                        "raw_product_text", "áo polo",
+                        "color", "Đen",
+                        "size", "L",
+                        "quantity", 1,
+                        "unit_price_vnd", 249000
+                ))
+        ), adminToken)
+                .andExpect(status().isCreated())
+                .andReturn();
+        String rejectedOrderId = objectMapper.readTree(rejectedOrderRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        performPatch("/api/v1/orders/" + rejectedOrderId + "/review", Map.of(
+                "status", "REJECTED",
+                "note", "Đơn trùng / không hợp lệ"
+        ), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REJECTED"));
+
+        performGet("/api/v1/conversations-inbox/" + conversationId, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CLOSED"))
+                .andExpect(jsonPath("$.data.linked_draft_order_status").value("REJECTED"));
+
+        performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_elements").value(0));
+
+        // 10. Customer replying to a CLOSED conversation reopens it to OPEN in active queue
+        performPost("/api/v1/conversations-inbox/" + conversationId + "/messages", Map.of(
+                "sender_type", "CUSTOMER",
+                "message_text", "Shop ơi cho mình đặt lại mẫu khác nhé"
+        ), adminToken)
+                .andExpect(status().isCreated());
+
+        performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_elements").value(1));
     }
 }
