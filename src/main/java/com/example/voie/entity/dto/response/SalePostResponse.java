@@ -10,6 +10,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -24,6 +25,8 @@ public class SalePostResponse {
     private String productSku;
     private String productName;
     private String categoryCode;
+    private String imageUrl;
+    private List<String> imageUrls;
     private String title;
     private String content;
     private Integer priceVnd;

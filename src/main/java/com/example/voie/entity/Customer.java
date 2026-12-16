@@ -36,7 +36,7 @@ public class Customer extends BaseEntity {
 
     @Column(name = "tier", nullable = false, length = 30)
     @Builder.Default
-    private String tier = "STANDARD";
+    private String tier = "BRONZE";
 
     @Column(name = "total_orders", nullable = false)
     @Builder.Default

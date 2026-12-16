@@ -22,6 +22,12 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CustomerServiceImpl implements CustomerService {
 
+    private static final String TIER_BRONZE = "BRONZE";
+    private static final String TIER_SILVER = "SILVER";
+    private static final String TIER_GOLD = "GOLD";
+    private static final String TIER_DIAMOND = "DIAMOND";
+    private static final int MIN_CLEAR_ADDRESS_LENGTH = 8;
+
     private final CustomerRepository customerRepository;
 
     @Override
@@ -36,6 +42,18 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public CustomerResponse lookupByPhone(String rawPhone) {
+        String normalizedPhone = TextUtils.normalizePhone(rawPhone);
+        if (!TextUtils.isValidVnPhone(normalizedPhone)) {
+            return null;
+        }
+        return customerRepository.findByPhone(normalizedPhone)
+                .map(this::toResponse)
+                .orElse(null);
+    }
+
+    @Override
     @Transactional
     public CustomerResponse upsertCustomer(UpsertCustomerRequest request) {
         String normalizedPhone = TextUtils.normalizePhone(request.getPhone());
@@ -47,7 +65,7 @@ public class CustomerServiceImpl implements CustomerService {
                 .orElseGet(() -> Customer.builder()
                         .customerCode(generateCustomerCode())
                         .phone(normalizedPhone)
-                        .tier("STANDARD")
+                        .tier(TIER_BRONZE)
                         .totalOrders(0)
                         .build());
 
@@ -61,7 +79,7 @@ public class CustomerServiceImpl implements CustomerService {
             customer.setDefaultAddress(request.getDefaultAddress().trim());
         }
         if (isNonBlank(request.getTier())) {
-            customer.setTier(request.getTier().trim().toUpperCase());
+            customer.setTier(normalizeTier(request.getTier()));
         }
         if (isNonBlank(request.getNote())) {
             customer.setNote(request.getNote().trim());
@@ -82,24 +100,61 @@ public class CustomerServiceImpl implements CustomerService {
                 .orElseGet(() -> Customer.builder()
                         .customerCode(generateCustomerCode())
                         .phone(normalizedPhone)
-                        .tier("STANDARD")
+                        .tier(TIER_BRONZE)
                         .totalOrders(0)
                         .build());
 
         if (!isNonBlank(customer.getFullName()) && isNonBlank(fullName)) {
             customer.setFullName(fullName.trim());
         }
-        if (!isNonBlank(customer.getDefaultAddress()) && isNonBlank(shippingAddress)) {
-            customer.setDefaultAddress(shippingAddress.trim());
+        if (isNonBlank(shippingAddress)) {
+            String trimmedAddress = shippingAddress.trim();
+            if (!isNonBlank(customer.getDefaultAddress()) || trimmedAddress.length() >= MIN_CLEAR_ADDRESS_LENGTH) {
+                customer.setDefaultAddress(trimmedAddress);
+            }
         }
         int nextTotal = (customer.getTotalOrders() != null ? customer.getTotalOrders() : 0) + 1;
         customer.setTotalOrders(nextTotal);
-        if (nextTotal >= 3 && !"VIP".equalsIgnoreCase(customer.getTier())) {
-            customer.setTier("VIP");
-        } else if (nextTotal >= 2 && "STANDARD".equalsIgnoreCase(customer.getTier())) {
-            customer.setTier("RETURNING");
-        }
+        customer.setTier(resolveTierByOrderCount(nextTotal));
         customerRepository.save(customer);
+    }
+
+    @Override
+    @Transactional
+    public void revertConfirmedOrderCustomer(String rawPhone) {
+        String normalizedPhone = TextUtils.normalizePhone(rawPhone);
+        if (!TextUtils.isValidVnPhone(normalizedPhone)) {
+            return;
+        }
+        customerRepository.findByPhone(normalizedPhone).ifPresent(customer -> {
+            int currentTotal = customer.getTotalOrders() != null ? customer.getTotalOrders() : 0;
+            int nextTotal = Math.max(0, currentTotal - 1);
+            customer.setTotalOrders(nextTotal);
+            customer.setTier(resolveTierByOrderCount(nextTotal));
+            customerRepository.save(customer);
+        });
+    }
+
+    private String resolveTierByOrderCount(int totalOrders) {
+        if (totalOrders >= 10) {
+            return TIER_DIAMOND;
+        }
+        if (totalOrders >= 6) {
+            return TIER_GOLD;
+        }
+        if (totalOrders >= 3) {
+            return TIER_SILVER;
+        }
+        return TIER_BRONZE;
+    }
+
+    private String normalizeTier(String rawTier) {
+        return switch (rawTier.trim().toUpperCase()) {
+            case TIER_DIAMOND -> TIER_DIAMOND;
+            case TIER_GOLD, "VIP" -> TIER_GOLD;
+            case TIER_SILVER, "RETURNING" -> TIER_SILVER;
+            default -> TIER_BRONZE;
+        };
     }
 
     private String normalizeSearchKeyword(String keyword) {
