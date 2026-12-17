@@ -57,6 +57,11 @@ public class ExtractionServiceImpl implements ExtractionService {
                         snapshot, warnings
                 );
                 lineItems.add(single);
+                if (Boolean.TRUE.equals(single.getOutOfStock())) anyOutOfStock = true;
+                if (single.getLineTotalVnd() != null) {
+                    totalKnown += single.getLineTotalVnd();
+                    hasPriced = true;
+                }
             } else {
                 for (int i = 0; i < slices.size(); i++) {
                     HybridOrderExtractor.VariantSlice slice = slices.get(i);

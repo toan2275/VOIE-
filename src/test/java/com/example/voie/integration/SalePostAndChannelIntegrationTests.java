@@ -416,7 +416,7 @@ class SalePostAndChannelIntegrationTests extends BaseIntegrationTest {
                             "comment_id": "fb_cmt_uniq_001",
                             "post_id": "fb_post_webhook_test_01",
                             "parent_id": "fb_post_webhook_test_01",
-                            "message": "Lấy 1 cái trắng size XL 0987654321",
+                            "message": "Lấy 1 cái trắng size L 0987654321",
                             "from": { "id": "fb_user_555", "name": "Trần Minh" }
                           }
                         },
@@ -492,5 +492,318 @@ class SalePostAndChannelIntegrationTests extends BaseIntegrationTest {
         mockMvc.perform(delete("/api/v1/channels/" + noTokenChannelId)
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Variant validation: Rejects missing, unlisted, paused, or 0-variant orders in SalePost comments & DraftOrders")
+    void salePostVariantValidationBlocksUnavailableDraftOrders() throws Exception {
+        String adminToken = loginAndGetAccessToken("admin", "Admin@123");
+        String staffToken = loginAndGetAccessToken("staff", "Staff@123");
+
+        // Create sale post linked to AT-01 (seeded active variants: BLACK-M/L, WHITE-M/L, NAVY-XL)
+        MvcResult createPostRes = performPost("/api/v1/posts", Map.of(
+                "post_code", "POST-VAR-CHK",
+                "platform", "INTERNAL",
+                "product_sku", "AT-01",
+                "title", "Áo thun kiểm tra biến thể",
+                "content", "Chỉ có Trắng/Đen size M-L và Xanh navy size XL",
+                "price_vnd", 159000,
+                "auto_reply_enabled", true,
+                "auto_create_order_enabled", true,
+                "status", "PUBLISHED"
+        ), adminToken)
+                .andExpect(status().isCreated())
+                .andReturn();
+        String postId = objectMapper.readTree(createPostRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        long ordersBefore = draftOrderRepository.count();
+
+        // 1. Missing combo on AT-01: Trắng size XL does not exist -> NO DraftOrder created & manual 400 VAR_003
+        MvcResult missingComboRes = performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Khách Trắng XL",
+                "comment_text", "Lấy 1 cái trắng size XL 0987654321",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("ORDER_INTENT"))
+                .andExpect(jsonPath("$.data.reply_status").value("PENDING"))
+                .andExpect(jsonPath("$.data.draft_order_id").isEmpty())
+                .andExpect(jsonPath("$.data.draft_order_code").isEmpty())
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable").value(true))
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable_reason", containsString("Trắng")))
+                .andExpect(jsonPath("$.data.ai_reply_text", containsString("Trắng")))
+                .andReturn();
+        String missingComboCmtId = objectMapper.readTree(missingComboRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        assertEquals(ordersBefore, draftOrderRepository.count());
+
+        performPost("/api/v1/posts/" + postId + "/comments/" + missingComboCmtId + "/draft-order", Map.of(), staffToken)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("VAR_003"))
+                .andExpect(jsonPath("$.message", containsString("Trắng")));
+
+        // 2. Unlisted color ("màu đỏ") -> NO DraftOrder & manual 400 VAR_003
+        MvcResult unlistedColorRes = performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Khách Màu Đỏ",
+                "comment_text", "Cho em 1 cái màu đỏ size M sđt 0912345679",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("ORDER_INTENT"))
+                .andExpect(jsonPath("$.data.reply_status").value("PENDING"))
+                .andExpect(jsonPath("$.data.draft_order_id").isEmpty())
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable").value(true))
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable_reason", containsString("đỏ")))
+                .andReturn();
+        String unlistedColorCmtId = objectMapper.readTree(unlistedColorRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        assertEquals(ordersBefore, draftOrderRepository.count());
+
+        performPost("/api/v1/posts/" + postId + "/comments/" + unlistedColorCmtId + "/draft-order", Map.of(), staffToken)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("VAR_003"));
+
+        // 3. Unlisted size ("XS") -> NO DraftOrder & manual 400 VAR_003
+        MvcResult unlistedSizeRes = performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Khách Size XS",
+                "comment_text", "Cho em 1 cái trắng size XS sđt 0912345670",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("ORDER_INTENT"))
+                .andExpect(jsonPath("$.data.reply_status").value("PENDING"))
+                .andExpect(jsonPath("$.data.draft_order_id").isEmpty())
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable").value(true))
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable_reason", containsString("XS")))
+                .andReturn();
+        String unlistedSizeCmtId = objectMapper.readTree(unlistedSizeRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        assertEquals(ordersBefore, draftOrderRepository.count());
+
+        performPost("/api/v1/posts/" + postId + "/comments/" + unlistedSizeCmtId + "/draft-order", Map.of(), staffToken)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("VAR_003"));
+
+        // 4. Follow-up comment merging invalid size into parent color ("Trắng" + "XL") -> does NOT corrupt parent DraftOrder
+        MvcResult parentValidRes = performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Khách Nối Size Lệch",
+                "comment_text", "Cho mình 1 áo trắng sđt 0988777666",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.draft_order_code").isNotEmpty())
+                .andReturn();
+        JsonNode parentData = objectMapper.readTree(parentValidRes.getResponse().getContentAsString()).path("data");
+        String parentCmtId = parentData.path("id").asText();
+        String parentOrderId = parentData.path("draft_order_id").asText();
+        assertEquals(ordersBefore + 1, draftOrderRepository.count());
+
+        performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Khách Nối Size Lệch",
+                "parent_comment_id", parentCmtId,
+                "comment_text", "Lấy size XL nha shop",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("ORDER_INTENT"))
+                .andExpect(jsonPath("$.data.reply_status").value("PENDING"))
+                .andExpect(jsonPath("$.data.draft_order_id").isEmpty())
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable").value(true));
+
+        var untouchedOrder = draftOrderRepository.findById(parentOrderId).orElseThrow();
+        assertEquals(1, untouchedOrder.getItems().size());
+        assertEquals(null, untouchedOrder.getItems().get(0).getSize());
+
+        // 5. Paused variant (active = false on AT-01-BLACK-M) -> blocked from creating DraftOrder
+        MvcResult at01VariantsRes = performGet("/api/v1/catalog/variants/AT-01", staffToken)
+                .andExpect(status().isOk())
+                .andReturn();
+        String blackMId = null;
+        for (JsonNode node : objectMapper.readTree(at01VariantsRes.getResponse().getContentAsString()).path("data")) {
+            if ("AT-01-BLACK-M".equals(node.path("variant_sku").asText())) {
+                blackMId = node.path("id").asText();
+                break;
+            }
+        }
+        performPatch("/api/v1/catalog/variants/" + blackMId + "/status?active=false", null, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.active").value(false));
+
+        performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Khách Biến Thể Tạm Ngưng",
+                "comment_text", "Lấy 1 cái đen size M 0987654322",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("ORDER_INTENT"))
+                .andExpect(jsonPath("$.data.reply_status").value("PENDING"))
+                .andExpect(jsonPath("$.data.draft_order_id").isEmpty())
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable").value(true))
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable_reason", containsString("tạm ngưng")));
+
+        // 6. Product with 0 active variants -> blocked even without explicit color/size
+        performPost("/api/v1/catalog/products", Map.of(
+                "sku", "AT-EMPTY-VAR",
+                "category_id", "CAT-AT",
+                "name", "Áo thun chưa có biến thể"
+        ), adminToken).andExpect(status().isOk());
+
+        MvcResult emptyVarPostRes = performPost("/api/v1/posts", Map.of(
+                "post_code", "POST-EMPTY-VAR",
+                "platform", "INTERNAL",
+                "product_sku", "AT-EMPTY-VAR",
+                "title", "Áo chưa tạo biến thể",
+                "content", "Bài test chưa có biến thể mở bán",
+                "price_vnd", 199000,
+                "auto_reply_enabled", true,
+                "auto_create_order_enabled", true,
+                "status", "PUBLISHED"
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        String emptyVarPostId = objectMapper.readTree(emptyVarPostRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        performPost("/api/v1/posts/" + emptyVarPostId + "/comments", Map.of(
+                "author_name", "Khách Hàng Mới",
+                "comment_text", "Cho mình 1 cái nhé 0987654323",
+                "use_llm", false
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.draft_order_id").isEmpty())
+                .andExpect(jsonPath("$.data.extracted_fields.variant_unavailable").value(true));
+
+        // 7. Direct DraftOrder POST API rejects missing variant combo with 400 VAR_003
+        performPost("/api/v1/orders", Map.of(
+                "raw_message", "Lấy 1 áo AT-01 màu trắng size XL 0987654321",
+                "customer_name", "Khách API Trực Tiếp",
+                "phone", "0987654321",
+                "items", java.util.List.of(Map.of(
+                        "sku", "AT-01",
+                        "raw_product_text", "Áo thun basic",
+                        "quantity", 1,
+                        "color", "Trắng",
+                        "size", "XL"
+                ))
+        ), staffToken)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("VAR_003"))
+                .andExpect(jsonPath("$.message", containsString("Trắng")));
+
+        // 8. Direct DraftOrder POST API auto-fills unit_price_vnd and total_amount_vnd when omitted
+        performPost("/api/v1/orders", Map.of(
+                "raw_message", "Lấy 2 áo AT-01 không cần nhập tay giá",
+                "customer_name", "Khách Tự Điền Giá",
+                "phone", "0987654321",
+                "shipping_address", "12 Nguyễn Trãi Thanh Xuân Hà Nội",
+                "items", java.util.List.of(Map.of(
+                        "sku", "AT-01",
+                        "raw_product_text", "Áo thun basic",
+                        "quantity", 2
+                ))
+        ), staffToken)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.items[0].unit_price_vnd").value(159000))
+                .andExpect(jsonPath("$.data.total_amount_vnd").value(318000));
+    }
+
+    @Test
+    @DisplayName("Shop Inbox: Automatically replies with out-of-stock / unavailable notice and alternatives")
+    void shopInboxAutoRepliesWhenVariantOutOfStockOrUnavailable() throws Exception {
+        String adminToken = loginAndGetAccessToken("admin", "Admin@123");
+
+        MvcResult postRes = performPost("/api/v1/posts", Map.of(
+                "post_code", "POST-INBOX-OOS",
+                "platform", "INTERNAL",
+                "product_sku", "AT-01",
+                "title", "Áo thun kiểm tra Inbox hết hàng",
+                "content", "Bài test nhắn tin Shop Inbox",
+                "price_vnd", 159000,
+                "auto_reply_enabled", true,
+                "auto_create_order_enabled", true,
+                "status", "PUBLISHED"
+        ), adminToken)
+                .andExpect(status().isCreated())
+                .andReturn();
+        String postId = objectMapper.readTree(postRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        // 1. Missing combo in Inbox (Trắng size XL does not exist for AT-01) -> auto replies + lists in-stock variants
+        performPost("/api/v1/posts/" + postId + "/shop-inbox/messages", Map.of(
+                "author_name", "Minh Inbox",
+                "thread_token", "tok-missing-combo-01",
+                "message_text", "Cho mình lấy 1 cái trắng size XL"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("Trắng"))));
+
+        // 2. Zero-stock variant (NAVY XL has stock=0 in seed) -> auto replies notifying out of stock
+        performPost("/api/v1/posts/" + postId + "/shop-inbox/messages", Map.of(
+                "author_name", "Lan Inbox",
+                "thread_token", "tok-zero-stock-02",
+                "message_text", "Áo này còn màu xanh navy size XL không?"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("AT-01-NAVY-XL"))));
+
+        // 3. Unlisted color ("màu đỏ") -> auto replies notifying color is not in variants
+        performPost("/api/v1/posts/" + postId + "/shop-inbox/messages", Map.of(
+                "author_name", "Huy Inbox",
+                "thread_token", "tok-unlisted-color-03",
+                "message_text", "Lấy 1 cái màu đỏ size M"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("đỏ"))));
+
+        // 4. Even when post auto_reply_enabled = false, Shop Inbox still replies on unavailable/out-of-stock requests
+        performPatch("/api/v1/posts/" + postId, Map.of("auto_reply_enabled", false), adminToken)
+                .andExpect(status().isOk());
+
+        performPost("/api/v1/posts/" + postId + "/shop-inbox/messages", Map.of(
+                "author_name", "Nam Inbox",
+                "thread_token", "tok-autoreply-off-04",
+                "message_text", "Lấy 1 cái trắng size XL nhé"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("Trắng"))));
+
+        // 5. Product with 0 active variants -> welcome & customer message both inform out of stock + alternatives
+        performPost("/api/v1/catalog/products", Map.of(
+                "sku", "AT-EMPTY-INBOX",
+                "category_id", "CAT-AT",
+                "name", "Áo thun hết biến thể Inbox"
+        ), adminToken).andExpect(status().isOk());
+
+        MvcResult emptyPostRes = performPost("/api/v1/posts", Map.of(
+                "post_code", "POST-EMPTY-INBOX",
+                "platform", "INTERNAL",
+                "product_sku", "AT-EMPTY-INBOX",
+                "title", "Áo hết biến thể mở bán",
+                "content", "Bài test 0 biến thể",
+                "price_vnd", 189000,
+                "status", "PUBLISHED"
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        String emptyPostId = objectMapper.readTree(emptyPostRes.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        performPost("/api/v1/posts/" + emptyPostId + "/shop-inbox", Map.of(
+                "customer_name", "Thảo Inbox",
+                "thread_token", "tok-empty-var-05"
+        ), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("tạm hết"))));
+
+        performPost("/api/v1/posts/" + emptyPostId + "/shop-inbox/messages", Map.of(
+                "author_name", "Thảo Inbox",
+                "thread_token", "tok-empty-var-05",
+                "message_text", "Cho mình 1 cái nhé"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
+                        .value(org.hamcrest.Matchers.hasItem(containsString("chưa có biến thể"))));
     }
 }

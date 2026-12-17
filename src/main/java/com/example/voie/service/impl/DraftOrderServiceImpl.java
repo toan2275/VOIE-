@@ -1,7 +1,5 @@
 package com.example.voie.service.impl;
 
-import com.example.voie.entity.CatalogColor;
-import com.example.voie.entity.CatalogSize;
 import com.example.voie.entity.ConversationSession;
 import com.example.voie.entity.DraftOrder;
 import com.example.voie.entity.DraftOrderItem;
@@ -21,8 +19,7 @@ import com.example.voie.exception.BadRequestException;
 import com.example.voie.exception.ErrorCode;
 import com.example.voie.exception.NotFoundException;
 import com.example.voie.mapper.DraftOrderMapper;
-import com.example.voie.repository.CatalogColorRepository;
-import com.example.voie.repository.CatalogSizeRepository;
+import com.example.voie.nlp.CatalogVariantResolver;
 import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.DraftOrderRepository;
 import com.example.voie.repository.ProductRepository;
@@ -54,8 +51,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
     private final DraftOrderRepository draftOrderRepository;
     private final ProductRepository productRepository;
     private final ProductVariantRepository productVariantRepository;
-    private final CatalogColorRepository catalogColorRepository;
-    private final CatalogSizeRepository catalogSizeRepository;
+    private final CatalogVariantResolver variantResolver;
     private final ConversationSessionRepository conversationSessionRepository;
     private final CustomerService customerService;
     private final DraftOrderMapper draftOrderMapper;
@@ -313,26 +309,37 @@ public class DraftOrderServiceImpl implements DraftOrderService {
     private ResolvedCatalogSelection resolveCatalogSelection(DraftOrderItemRequest itemReq) {
         ProductVariant variant = null;
         Product product = null;
+        Integer resolvedPriceVnd = null;
 
         if (isNonBlank(itemReq.getVariantId())) {
             variant = productVariantRepository.findById(itemReq.getVariantId().trim()).orElse(null);
             if (variant != null) {
                 product = variant.getProduct();
+                resolvedPriceVnd = variant.getPriceVnd();
+                if (!Boolean.TRUE.equals(variant.getActive())) {
+                    throw new BadRequestException(
+                            "Biến thể " + variant.getVariantSku() + " hiện đang tạm ngưng bán.",
+                            ErrorCode.VAR_003
+                    );
+                }
             }
         }
         if (product == null && isNonBlank(itemReq.getSku())) {
             product = productRepository.findBySkuWithCategory(itemReq.getSku().trim()).orElse(null);
         }
-        if (variant == null && product != null && isNonBlank(itemReq.getColor()) && isNonBlank(itemReq.getSize())) {
-            String colorCode = resolveColorCode(itemReq.getColor().trim());
-            String sizeCode = resolveSizeCode(itemReq.getSize().trim());
-            if (colorCode != null && sizeCode != null) {
-                variant = productVariantRepository.findByProduct_IdAndColorCodeIgnoreCaseAndSizeCodeIgnoreCase(
-                        product.getId(),
-                        colorCode,
-                        sizeCode
-                ).orElse(null);
+        if (product != null) {
+            CatalogVariantResolver.ResolvedVariantCheck variantCheck =
+                    variantResolver.validateSelection(product, itemReq.getColor(), itemReq.getSize());
+            if (!variantCheck.available()) {
+                String availableHint = variantCheck.availableVariantLabels().isEmpty()
+                        ? ""
+                        : " Phân loại đang mở bán: " + String.join(", ", variantCheck.availableVariantLabels()) + ".";
+                throw new BadRequestException(variantCheck.unavailableReason() + availableHint, ErrorCode.VAR_003);
             }
+            if (variant == null) {
+                variant = variantCheck.matchedVariant();
+            }
+            resolvedPriceVnd = variant != null ? variant.getPriceVnd() : variantCheck.suggestedPriceVnd();
         }
 
         int qty = itemReq.getQuantity() != null ? itemReq.getQuantity() : 0;
@@ -346,7 +353,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
                 product != null ? product.getSku() : null,
                 product != null && product.getCategory() != null ? product.getCategory().getCategoryCode() : null,
                 variant != null ? variant.getId() : null,
-                variant != null ? variant.getPriceVnd() : null,
+                resolvedPriceVnd,
                 outOfStock
         );
     }
@@ -398,48 +405,10 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         if (isNonBlank(item.getSku()) && isNonBlank(item.getColor()) && isNonBlank(item.getSize())) {
             Optional<Product> productOpt = productRepository.findBySkuWithCategory(item.getSku());
             if (productOpt.isPresent()) {
-                String colorCode = resolveColorCode(item.getColor());
-                String sizeCode = resolveSizeCode(item.getSize());
-                if (colorCode != null && sizeCode != null) {
-                    return productVariantRepository.findByProduct_IdAndColorCodeIgnoreCaseAndSizeCodeIgnoreCase(
-                            productOpt.get().getId(),
-                            colorCode,
-                            sizeCode
-                    );
-                }
+                return variantResolver.findVariant(productOpt.get(), item.getColor(), item.getSize());
             }
         }
         return Optional.empty();
-    }
-
-    private String resolveColorCode(String rawColor) {
-        if (!isNonBlank(rawColor)) {
-            return null;
-        }
-        Optional<CatalogColor> byCode = catalogColorRepository.findByCodeIgnoreCase(rawColor.trim());
-        if (byCode.isPresent()) {
-            return byCode.get().getCode();
-        }
-        String target = TextUtils.normalizeLookup(rawColor);
-        for (CatalogColor color : catalogColorRepository.findAll()) {
-            if (TextUtils.normalizeLookup(color.getName()).equals(target)
-                    || TextUtils.normalizeLookup(color.getCode()).equals(target)) {
-                return color.getCode();
-            }
-        }
-        return null;
-    }
-
-    private String resolveSizeCode(String rawSize) {
-        if (!isNonBlank(rawSize)) {
-            return null;
-        }
-        String normalized = rawSize.trim().toUpperCase(Locale.ROOT);
-        if ("FREESIZE".equals(normalized) || "FREE SIZE".equals(normalized)) {
-            normalized = "FS";
-        }
-        Optional<CatalogSize> byCode = catalogSizeRepository.findByCodeIgnoreCase(normalized);
-        return byCode.map(CatalogSize::getCode).orElse(null);
     }
 
     private void linkSourceConversation(String sourceConversationId, DraftOrder savedOrder) {
