@@ -102,5 +102,15 @@ class HybridExtractionIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.cancel_intent_detected").value(true))
                 .andExpect(jsonPath("$.data.line_items.length()").value(2));
+
+        // Partial item (SKU + color without size yet) still auto-fills suggested unit price
+        performPost("/api/v1/extract", Map.of(
+                "text", "Cho mình 2 áo thun cổ tròn màu đen",
+                "method", "M3_hybrid_ner_norm",
+                "use_llm", false
+        ), staffToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.line_items[0].sku").value("AT-01"))
+                .andExpect(jsonPath("$.data.line_items[0].unit_price_vnd").value(159000));
     }
 }

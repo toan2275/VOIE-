@@ -32,7 +32,6 @@ public class CatalogVariantController {
     private final CatalogVariantService variantService;
 
     @GetMapping("/{sku}")
-    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Operation(summary = "List price & stock variants by product SKU")
     public BaseResponse<List<ProductVariantResponse>> getVariantsBySku(@PathVariable String sku) {
         return BaseResponse.success(variantService.getVariantsByProductSku(sku));
