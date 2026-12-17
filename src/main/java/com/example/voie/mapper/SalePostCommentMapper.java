@@ -3,11 +3,13 @@ package com.example.voie.mapper;
 import com.example.voie.entity.DraftOrder;
 import com.example.voie.entity.PostComment;
 import com.example.voie.entity.Product;
+import com.example.voie.entity.ProductVariant;
 import com.example.voie.entity.SalePost;
 import com.example.voie.entity.dto.response.PostCommentResponse;
 import com.example.voie.entity.dto.response.PublicPostCommentResponse;
 import com.example.voie.entity.dto.response.SalePostResponse;
 import com.example.voie.entity.enums.CommentReplyStatus;
+import com.example.voie.repository.ProductVariantRepository;
 import com.example.voie.utils.TextUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -15,8 +17,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,6 +39,7 @@ public class SalePostCommentMapper {
             Pattern.compile("(?<![\\p{Alnum}-])(?:\\+?84|0)[1-9](?:[\\d.\\-\\s]{6,10}\\d)(?!\\d)");
 
     private final ObjectMapper objectMapper;
+    private final ProductVariantRepository productVariantRepository;
 
     public SalePostResponse toPostResponse(SalePost post, long commentCount) {
         return toPostResponse(post, commentCount, 0L, 0L);
@@ -42,6 +51,7 @@ public class SalePostCommentMapper {
             long pendingCommentCount,
             long orderCommentCount) {
         Product product = post.getProduct();
+        List<String> imageUrls = resolveDistinctColorImageUrls(product);
         return SalePostResponse.builder()
                 .id(post.getId())
                 .postCode(post.getPostCode())
@@ -52,6 +62,8 @@ public class SalePostCommentMapper {
                 .categoryCode(product != null && product.getCategory() != null
                         ? product.getCategory().getCategoryCode()
                         : null)
+                .imageUrl(imageUrls.isEmpty() ? null : imageUrls.get(0))
+                .imageUrls(imageUrls)
                 .title(post.getTitle())
                 .content(post.getContent())
                 .priceVnd(post.getPriceVnd())
@@ -64,6 +76,39 @@ public class SalePostCommentMapper {
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
                 .build();
+    }
+
+    private List<String> resolveDistinctColorImageUrls(Product product) {
+        if (product == null || product.getId() == null) {
+            return List.of();
+        }
+        List<ProductVariant> variants = productVariantRepository.findByProduct_IdOrderByVariantSkuAsc(product.getId());
+        Map<String, String> activeByColor = new LinkedHashMap<>();
+        Map<String, String> fallbackByColor = new LinkedHashMap<>();
+
+        for (ProductVariant variant : variants) {
+            String url = variant.getImageUrl();
+            if (url == null || url.isBlank()) {
+                continue;
+            }
+            String trimmedUrl = url.trim();
+            String colorKey = variant.getColorCode() != null
+                    ? variant.getColorCode().trim().toUpperCase(Locale.ROOT)
+                    : trimmedUrl;
+            if (Boolean.TRUE.equals(variant.getActive())) {
+                activeByColor.putIfAbsent(colorKey, trimmedUrl);
+            } else {
+                fallbackByColor.putIfAbsent(colorKey, trimmedUrl);
+            }
+        }
+
+        Set<String> deduplicated = new LinkedHashSet<>(activeByColor.values());
+        for (Map.Entry<String, String> entry : fallbackByColor.entrySet()) {
+            if (!activeByColor.containsKey(entry.getKey())) {
+                deduplicated.add(entry.getValue());
+            }
+        }
+        return new ArrayList<>(deduplicated);
     }
 
     public PostCommentResponse toCommentResponse(PostComment comment) {

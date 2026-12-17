@@ -74,11 +74,27 @@ public class HybridOrderExtractor {
     );
 
     private static final Pattern QTY_WITH_UNIT_PATTERN = Pattern.compile(
-            "(?<![\\p{L}\\p{N}])(\\d{1,2}|một|mot|hai|ba|bốn|bon|năm|nam|sáu|sau|bảy|bay|tám|tam|chín|chin|mười|muoi)\\s+(cái|cai|chiếc|chiec|áo|ao|bộ|bo)(?![\\p{L}\\p{N}])",
+            "(?<![\\p{L}\\p{N}])(\\d{1,2}|một|mot|hai|ba|bốn|bon|năm|nam|sáu|sau|bảy|bay|tám|tam|chín|chin|mười|muoi)\\s+(cái|cai|chiếc|chiec|áo|ao|bộ|bo|mẫu|set|c)(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+    private static final Pattern QTY_SHORTHAND_PATTERN = Pattern.compile(
+            "(?<![\\p{L}\\p{N}])(?:(?:sl|số\\s+lượng|so\\s+luong)\\s*[:\\-]?\\s*(\\d{1,2})|(\\d{1,2})\\s*x|x\\s*(\\d{1,2}))(?![\\p{L}\\p{N}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
     private static final Pattern QTY_BARE_NUMBER_PATTERN = Pattern.compile(
             "(?<![\\p{L}\\p{N}/.-])(\\d{1,2})(?![\\p{L}\\p{N}/.-])"
+    );
+    private static final int MAX_REASONABLE_QTY = 30;
+    private static final int MAX_QTY_ATTR_GAP_CHARS = 8;
+
+    private static final Set<String> QTY_CUE_VERBS = Set.of(
+            "lay", "dat", "mua", "cho", "them", "thanh", "chot", "gui", "ship", "order", "book"
+    );
+    private static final Set<String> QTY_PRONOUN_BRIDGES = Set.of(
+            "em", "e", "minh", "mk", "mh", "toi", "tui", "anh", "a", "chi", "c", "shop", "giup", "dum", "ho"
+    );
+    private static final Set<String> QTY_NEXT_ATTR_BRIDGES = Set.of(
+            "", "mau", "color", "size", "sz", "co"
     );
 
     private static final Pattern NAME_EXPLICIT_PATTERN = Pattern.compile(
@@ -754,6 +770,12 @@ public class HybridOrderExtractor {
             List<Candidate> occupied,
             String expectedSlotFromStaff,
             List<Candidate> out) {
+        collectUnitQuantities(text, occupied, out);
+        collectShorthandQuantities(text, occupied, out);
+        collectBareQuantities(text, tokens, occupied, expectedSlotFromStaff, out);
+    }
+
+    private void collectUnitQuantities(String text, List<Candidate> occupied, List<Candidate> out) {
         Matcher withUnit = QTY_WITH_UNIT_PATTERN.matcher(text);
         while (withUnit.find()) {
             if (overlapsAny(occupied, withUnit.start(), withUnit.end())) continue;
@@ -761,21 +783,30 @@ public class HybridOrderExtractor {
             if (qty == null || qty <= 0) continue;
             String tail = text.substring(withUnit.end(), Math.min(text.length(), withUnit.end() + 15)).toLowerCase(Locale.ROOT);
             if (tail.startsWith(" lớp") || tail.startsWith(" lop")) continue;
-            out.add(new Candidate(
-                    EntityLabel.QTY,
-                    withUnit.start(),
-                    withUnit.end(),
-                    withUnit.group(),
-                    qty,
-                    FieldStatus.FOUND,
-                    null,
-                    String.valueOf(qty),
-                    null,
-                    0.97,
-                    2
-            ));
+            out.add(buildQtyCandidate(withUnit.start(), withUnit.end(), withUnit.group(), qty, 0.97));
         }
+    }
 
+    private void collectShorthandQuantities(String text, List<Candidate> occupied, List<Candidate> out) {
+        Matcher shorthand = QTY_SHORTHAND_PATTERN.matcher(text);
+        while (shorthand.find()) {
+            if (overlapsAny(occupied, shorthand.start(), shorthand.end()) || overlapsAny(out, shorthand.start(), shorthand.end())) {
+                continue;
+            }
+            String numStr = shorthand.group(1) != null ? shorthand.group(1)
+                    : (shorthand.group(2) != null ? shorthand.group(2) : shorthand.group(3));
+            Integer qty = parseQuantityToken(numStr);
+            if (qty == null || qty <= 0 || qty > MAX_REASONABLE_QTY) continue;
+            out.add(buildQtyCandidate(shorthand.start(), shorthand.end(), shorthand.group(), qty, 0.96));
+        }
+    }
+
+    private void collectBareQuantities(
+            String text,
+            List<TextUtils.Token> tokens,
+            List<Candidate> occupied,
+            String expectedSlotFromStaff,
+            List<Candidate> out) {
         Matcher bare = QTY_BARE_NUMBER_PATTERN.matcher(text);
         while (bare.find()) {
             if (overlapsAny(occupied, bare.start(), bare.end()) || overlapsAny(out, bare.start(), bare.end())) continue;
@@ -785,10 +816,11 @@ public class HybridOrderExtractor {
             } catch (NumberFormatException ex) {
                 continue;
             }
-            if (qty <= 0 || qty > 30) continue;
+            if (qty <= 0 || qty > MAX_REASONABLE_QTY) continue;
 
             int tokenIdx = findTokenIndexAt(tokens, bare.start());
             String prevAscii = tokenIdx > 0 ? tokens.get(tokenIdx - 1).ascii() : "";
+            String prev2Ascii = tokenIdx > 1 ? tokens.get(tokenIdx - 2).ascii() : "";
             String nextAscii = (tokenIdx >= 0 && tokenIdx + 1 < tokens.size()) ? tokens.get(tokenIdx + 1).ascii() : "";
             if (ADDRESS_PREV_BLOCKERS.contains(prevAscii)) continue;
             String nextTail = text.substring(bare.end(), Math.min(text.length(), bare.end() + 12)).toLowerCase(Locale.ROOT);
@@ -796,28 +828,46 @@ public class HybridOrderExtractor {
                 continue;
             }
 
-            boolean followedByItemOrColor = occupied.stream().anyMatch(c ->
-                    (c.label() == EntityLabel.ITEM || c.label() == EntityLabel.ATTR_COLOR)
-                            && c.start() >= bare.end() && c.start() - bare.end() <= 4);
-            if (followedByItemOrColor || "QTY".equals(expectedSlotFromStaff) || Set.of("lay", "dat", "mua", "cho", "them", "thanh").contains(prevAscii)) {
+            boolean followedByCatalogAttr = isFollowedByCatalogAttr(text, bare.end(), occupied);
+            boolean precededByOrderCue = QTY_CUE_VERBS.contains(prevAscii)
+                    || (QTY_PRONOUN_BRIDGES.contains(prevAscii) && QTY_CUE_VERBS.contains(prev2Ascii));
+
+            if (followedByCatalogAttr || "QTY".equals(expectedSlotFromStaff) || precededByOrderCue) {
                 if ("duong".equals(nextAscii) || "pho".equals(nextAscii) || "nguyen".equals(nextAscii) || "le".equals(nextAscii) || "tran".equals(nextAscii)) {
                     continue;
                 }
-                out.add(new Candidate(
-                        EntityLabel.QTY,
-                        bare.start(),
-                        bare.end(),
-                        bare.group(1),
-                        qty,
-                        FieldStatus.FOUND,
-                        null,
-                        String.valueOf(qty),
-                        null,
-                        0.93,
-                        2
-                ));
+                out.add(buildQtyCandidate(bare.start(), bare.end(), bare.group(1), qty, 0.93));
             }
         }
+    }
+
+    private boolean isFollowedByCatalogAttr(String text, int numberEnd, List<Candidate> occupied) {
+        return occupied.stream().anyMatch(c -> {
+            if (c.label() != EntityLabel.ITEM && c.label() != EntityLabel.ATTR_COLOR && c.label() != EntityLabel.ATTR_SIZE) {
+                return false;
+            }
+            if (c.start() < numberEnd || c.start() - numberEnd > MAX_QTY_ATTR_GAP_CHARS) {
+                return false;
+            }
+            String between = TextUtils.normalizeLookup(text.substring(numberEnd, c.start()));
+            return QTY_NEXT_ATTR_BRIDGES.contains(between);
+        });
+    }
+
+    private Candidate buildQtyCandidate(int start, int end, String rawText, int qty, double confidence) {
+        return new Candidate(
+                EntityLabel.QTY,
+                start,
+                end,
+                rawText,
+                qty,
+                FieldStatus.FOUND,
+                null,
+                String.valueOf(qty),
+                null,
+                confidence,
+                2
+        );
     }
 
     private Integer parseQuantityToken(String tok) {
