@@ -49,6 +49,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DraftOrderServiceImpl implements DraftOrderService {
 
+    private static final int MIN_SHIPPING_ADDRESS_LENGTH = 8;
+
     private final DraftOrderRepository draftOrderRepository;
     private final ProductRepository productRepository;
     private final ProductVariantRepository productVariantRepository;
@@ -74,16 +76,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         if (existingOrderId != null && !existingOrderId.isBlank()) {
             order = draftOrderRepository.findById(existingOrderId)
                     .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
-            order.setRawMessage(request.getRawMessage().trim());
-            order.setCustomerName(trimToNull(request.getCustomerName()));
-            order.setPhone(normalizePhoneOrNull(request.getPhone()));
-            order.setShippingAddress(trimToNull(request.getShippingAddress()));
-            order.setDeliveryTime(trimToNull(request.getDeliveryTime()));
-            order.setPriceNote(trimToNull(request.getPriceNote()));
-            order.setOrderNote(trimToNull(request.getOrderNote()));
-            if (isNonBlank(request.getExtractionEngine())) {
-                order.setExtractionEngine(request.getExtractionEngine().trim());
-            }
+            applyEditableOrderFields(order, request);
             order.getItems().clear();
             order.getEvidenceSpans().clear();
             populateItemsAndValidation(order, request);
@@ -113,6 +106,29 @@ public class DraftOrderServiceImpl implements DraftOrderService {
 
     @Override
     @Transactional
+    public DraftOrderResponse updateDraftOrder(String id, CreateDraftOrderRequest request) {
+        DraftOrder order = draftOrderRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
+        if (order.getStatus() != OrderStatus.PENDING_REVIEW) {
+            throw new BadRequestException(
+                    "Chỉ có thể chỉnh sửa đơn hàng đang ở trạng thái Chờ duyệt.",
+                    ErrorCode.ORD_002
+            );
+        }
+
+        applyEditableOrderFields(order, request);
+        order.getItems().clear();
+        if (request.getEvidenceSpans() != null) {
+            order.getEvidenceSpans().clear();
+        }
+        populateItemsAndValidation(order, request);
+
+        DraftOrder saved = draftOrderRepository.save(order);
+        return draftOrderMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
     public DraftOrderResponse reviewOrder(String id, ReviewOrderRequest request) {
         DraftOrder order = draftOrderRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
@@ -125,6 +141,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         LocalDateTime now = LocalDateTime.now();
 
         if (targetStatus == OrderStatus.CONFIRMED) {
+            validateOrderReadyToConfirm(order);
             boolean outOfStockWarning = deductInventoryOnConfirm(order);
             StringBuilder noteBuilder = new StringBuilder();
             if (isNonBlank(order.getOrderNote())) {
@@ -152,6 +169,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         } else if (targetStatus == OrderStatus.CANCELLED) {
             if (currentStatus == OrderStatus.CONFIRMED) {
                 restoreInventoryOnCancel(order);
+                customerService.revertConfirmedOrderCustomer(order.getPhone());
             }
             order.setCancelReason(trimToNull(request.getNote()));
             order.setCancelledBy(actor);
@@ -240,7 +258,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         boolean hasPricedItem = false;
         boolean hasReviewFlag = !TextUtils.isValidVnPhone(order.getPhone())
                 || order.getShippingAddress() == null
-                || order.getShippingAddress().trim().length() < 8;
+                || order.getShippingAddress().trim().length() < MIN_SHIPPING_ADDRESS_LENGTH;
 
         for (DraftOrderItemRequest itemReq : request.getItems()) {
             if (itemReq.getQuantity() != null && itemReq.getQuantity() <= 0) {
@@ -450,6 +468,39 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         };
         if (!allowed) {
             throw new BadRequestException(ErrorCode.ORD_002);
+        }
+    }
+
+    private void validateOrderReadyToConfirm(DraftOrder order) {
+        String normalizedPhone = TextUtils.normalizePhone(order.getPhone());
+        if (!TextUtils.isValidVnPhone(normalizedPhone)) {
+            throw new BadRequestException(
+                    "Đơn hàng chưa có số điện thoại Việt Nam hợp lệ (10 số). Vui lòng bổ sung SĐT trước khi chốt đơn để lưu khách hàng CRM.",
+                    ErrorCode.COM_001
+            );
+        }
+        order.setPhone(normalizedPhone);
+        if (!isNonBlank(order.getShippingAddress())
+                || order.getShippingAddress().trim().length() < MIN_SHIPPING_ADDRESS_LENGTH) {
+            throw new BadRequestException(
+                    "Đơn hàng chưa có địa chỉ giao hàng rõ ràng (tối thiểu 8 ký tự). Vui lòng bổ sung địa chỉ trước khi chốt đơn.",
+                    ErrorCode.COM_001
+            );
+        }
+    }
+
+    private void applyEditableOrderFields(DraftOrder order, CreateDraftOrderRequest request) {
+        if (isNonBlank(request.getRawMessage())) {
+            order.setRawMessage(request.getRawMessage().trim());
+        }
+        order.setCustomerName(trimToNull(request.getCustomerName()));
+        order.setPhone(normalizePhoneOrNull(request.getPhone()));
+        order.setShippingAddress(trimToNull(request.getShippingAddress()));
+        order.setDeliveryTime(trimToNull(request.getDeliveryTime()));
+        order.setPriceNote(trimToNull(request.getPriceNote()));
+        order.setOrderNote(trimToNull(request.getOrderNote()));
+        if (isNonBlank(request.getExtractionEngine())) {
+            order.setExtractionEngine(request.getExtractionEngine().trim());
         }
     }
 

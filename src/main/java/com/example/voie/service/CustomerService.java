@@ -8,7 +8,11 @@ import org.springframework.data.domain.Pageable;
 public interface CustomerService {
     PageResponse<CustomerResponse> getCustomers(String keyword, Pageable pageable);
 
+    CustomerResponse lookupByPhone(String rawPhone);
+
     CustomerResponse upsertCustomer(UpsertCustomerRequest request);
 
     void recordConfirmedOrderCustomer(String rawPhone, String fullName, String shippingAddress);
+
+    void revertConfirmedOrderCustomer(String rawPhone);
 }
