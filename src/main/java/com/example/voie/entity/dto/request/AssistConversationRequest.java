@@ -29,4 +29,10 @@ public class AssistConversationRequest {
     private Boolean useLlm;
 
     private LlmOptionsRequest llm;
+
+    private String postTitle;
+
+    private String postContent;
+
+    private Integer postPriceVnd;
 }

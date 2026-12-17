@@ -43,6 +43,13 @@ public class CustomerController {
         return BaseResponse.success(customerService.getCustomers(keyword, PageRequest.of(page, size)));
     }
 
+    @GetMapping("/lookup")
+    @PreAuthorize("hasAuthority('PERM_ORDER_READ')")
+    @Operation(summary = "Lookup an existing CRM customer by normalized Vietnamese phone number")
+    public BaseResponse<CustomerResponse> lookupCustomerByPhone(@RequestParam String phone) {
+        return BaseResponse.success(customerService.lookupByPhone(phone));
+    }
+
     @PostMapping
     @PreAuthorize("hasAuthority('PERM_ORDER_CREATE')")
     @Operation(summary = "Create or update a CRM customer profile by normalized Vietnamese phone number")

@@ -30,8 +30,29 @@ public interface LlmAssistantService {
             List<String> missingOrAmbiguousFields,
             String draftOrderCode,
             List<String> availableColors,
-            List<String> availableSizes
+            List<String> availableSizes,
+            String unavailableVariantReason,
+            List<String> availableVariants
     ) {
+        public CommentReplyContext(
+                String postTitle,
+                String postContent,
+                Integer postPriceVnd,
+                String productSku,
+                String productName,
+                String authorName,
+                String rawCommentText,
+                String normalizedCommentText,
+                CommentIntent intent,
+                Map<String, FieldResultResponse> fields,
+                List<String> missingOrAmbiguousFields,
+                String draftOrderCode,
+                List<String> availableColors,
+                List<String> availableSizes) {
+            this(postTitle, postContent, postPriceVnd, productSku, productName, authorName,
+                    rawCommentText, normalizedCommentText, intent, fields, missingOrAmbiguousFields,
+                    draftOrderCode, availableColors, availableSizes, null, List.of());
+        }
     }
 
     record CommentReplyGenerationResult(

@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -66,6 +67,17 @@ public class DraftOrderController {
     @Operation(summary = "Get a draft order by ID")
     public ResponseEntity<BaseResponse<DraftOrderResponse>> getOrderById(@PathVariable String id) {
         return ResponseEntity.ok(BaseResponse.success(draftOrderService.getOrderById(id)));
+    }
+
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('PERM_ORDER_REVIEW') or hasAuthority('PERM_ORDER_CREATE')")
+    @Operation(summary = "Update a pending draft order's customer info and product items")
+    public ResponseEntity<BaseResponse<DraftOrderResponse>> updateDraftOrder(
+            @PathVariable String id,
+            @Valid @RequestBody CreateDraftOrderRequest request) {
+        return ResponseEntity.ok(BaseResponse.success(
+                draftOrderService.updateDraftOrder(id, request),
+                "Cập nhật thông tin đơn hàng thành công"));
     }
 
     @PatchMapping("/{id}/review")

@@ -193,4 +193,51 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total_elements").value(1));
     }
+
+    @Test
+    @DisplayName("Pancake AI Assist returns OUT_OF_STOCK_NOTICE reply for missing variant combo and unlisted color")
+    void aiAssistRepliesOutOfStockNoticeForUnavailableVariants() throws Exception {
+        String adminToken = loginAndGetAccessToken("admin", "Admin@123");
+
+        // 1. Missing combo (Trắng size XL does not exist on AT-01)
+        MvcResult conv1Res = performPost("/api/v1/conversations-inbox", Map.of(
+                "channel", "PANCAKE",
+                "customer_name", "Khách Hết Size",
+                "initial_message", "Cho mình 1 áo thun cổ tròn màu trắng size XL"
+        ), adminToken)
+                .andExpect(status().isCreated())
+                .andReturn();
+        String conv1Id = objectMapper.readTree(conv1Res.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        performPost("/api/v1/conversations-inbox/" + conv1Id + "/ai-assist", Map.of("use_llm", false), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.m3_extraction.out_of_stock").value(true))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].unit_price_vnd").value(159000))
+                .andExpect(jsonPath("$.data.llm_assist.reply_mode").value("OUT_OF_STOCK_NOTICE"))
+                .andExpect(jsonPath("$.data.llm_assist.suggested_reply", containsString("Trắng")));
+
+        // 2. Unlisted color ("màu đỏ") on AT-01
+        MvcResult conv2Res = performPost("/api/v1/conversations-inbox", Map.of(
+                "channel", "PANCAKE",
+                "customer_name", "Khách Màu Đỏ",
+                "initial_message", "Lấy 1 áo thun cổ tròn màu đỏ size M"
+        ), adminToken)
+                .andExpect(status().isCreated())
+                .andReturn();
+        String conv2Id = objectMapper.readTree(conv2Res.getResponse().getContentAsString())
+                .path("data").path("id").asText();
+
+        performPost("/api/v1/conversations-inbox/" + conv2Id + "/ai-assist", Map.of("use_llm", false), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.m3_extraction.out_of_stock").value(true))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].unit_price_vnd").value(159000))
+                .andExpect(jsonPath("$.data.llm_assist.reply_mode").value("OUT_OF_STOCK_NOTICE"))
+                .andExpect(jsonPath("$.data.llm_assist.suggested_reply", containsString("đỏ")));
+
+        // Verify public storefront /shop can read active SKU variants without staff token
+        performGet("/api/v1/catalog/variants/AT-01")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+    }
 }

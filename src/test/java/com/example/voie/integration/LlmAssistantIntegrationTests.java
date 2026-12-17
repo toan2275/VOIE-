@@ -98,6 +98,52 @@ class LlmAssistantIntegrationTests extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.can_auto_create_order").value(false))
                 .andExpect(jsonPath("$.data.product_advice.length()").value(greaterThan(0)))
-                .andExpect(jsonPath("$.data.suggested_reply").isNotEmpty());
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("26")))
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("219.000")));
+    }
+
+    @Test
+    @DisplayName("Cách 1: Answers latest customer question directly (size advice + post material/shipping facts + side question on READY order)")
+    void assistConversationAnswersSpecificQuestionsDirectly() throws Exception {
+        String staffToken = loginAndGetAccessToken("staff", "Staff@123");
+
+        // 1. Height/weight size recommendation + material & shipping extracted from linked SalePost content
+        Map<String, Object> reqQa = Map.of(
+                "customer_name", "Thu Hà",
+                "use_llm", false,
+                "post_title", "Áo thun cổ tròn basic AT-01",
+                "post_content", "Chất vải Cotton 100% co giãn 4 chiều thoáng mát. Freeship toàn quốc khi mua từ 2 áo.",
+                "post_price_vnd", 159000,
+                "turns", List.of(
+                        Map.of("id", "t1", "sender", "CUSTOMER", "text", "Lấy 1 áo thun cổ tròn màu đen"),
+                        Map.of("id", "t2", "sender", "CUSTOMER", "text", "Mình 1m72 65kg mặc size gì, chất liệu vải gì với có freeship không vậy shop?")
+                )
+        );
+
+        performPost("/api/v1/llm/assist-conversation", reqQa, staffToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.understood_intent").value("PRODUCT_INQUIRY"))
+                .andExpect(jsonPath("$.data.reply_mode").value("PRODUCT_ADVICE"))
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("size L")))
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("Cotton 100%")))
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("Freeship")));
+
+        // 2. Customer already provided all order slots, then asks a shipping question -> answer shipping first + confirm total
+        Map<String, Object> reqReadyWithSideQuestion = Map.of(
+                "customer_name", "Minh Quân",
+                "use_llm", false,
+                "post_title", "Áo thun cổ tròn basic AT-01",
+                "post_content", "Freeship toàn quốc từ 2 áo, giao nhanh 2-3 ngày.",
+                "post_price_vnd", 159000,
+                "turns", List.of(
+                        Map.of("id", "t1", "sender", "CUSTOMER", "text", "Cho mình 2 áo thun cổ tròn màu đen size L giao 12 Nguyễn Trãi Hà Nội sđt 0912345678"),
+                        Map.of("id", "t2", "sender", "CUSTOMER", "text", "Phí ship thế nào shop ơi?")
+                )
+        );
+
+        performPost("/api/v1/llm/assist-conversation", reqReadyWithSideQuestion, staffToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("Freeship toàn quốc từ 2 áo")))
+                .andExpect(jsonPath("$.data.suggested_reply", containsString("318.000")));
     }
 }

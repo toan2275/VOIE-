@@ -88,4 +88,19 @@ public final class LlmOutputGuard {
         }
         return true;
     }
+
+    /**
+     * Verifies conversational CSKH replies do not invent phone numbers absent from the conversation context.
+     */
+    public static boolean passesReplyPhoneGuard(String allowedSourceText, String llmReply) {
+        if (llmReply == null || llmReply.isBlank()) {
+            return false;
+        }
+        Set<String> replyPhones = extractNormalizedPhoneClusters(llmReply);
+        if (replyPhones.isEmpty()) {
+            return true;
+        }
+        Set<String> allowedPhones = extractNormalizedPhoneClusters(allowedSourceText);
+        return allowedPhones.containsAll(replyPhones);
+    }
 }

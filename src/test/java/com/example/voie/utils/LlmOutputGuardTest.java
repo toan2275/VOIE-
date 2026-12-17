@@ -46,4 +46,17 @@ class LlmOutputGuardTest {
         assertThat(LlmOutputGuard.passesOrderConfirmationGuard("0912.345.678", 318000, msgValid)).isTrue();
         assertThat(LlmOutputGuard.passesOrderConfirmationGuard("0912.345.678", 318000, msgWrongTotal)).isFalse();
     }
+
+    @Test
+    @DisplayName("Cách 2: Reply phone guard allows omitting customer phone but blocks invented phone numbers")
+    void validatesReplyPhoneGuard() {
+        String source = "Khách hỏi: Shop còn áo đen L không? SĐT khách trước đó: 0912345678";
+
+        assertThat(LlmOutputGuard.passesReplyPhoneGuard(source, "Dạ mẫu này màu Đen size L còn 26 chiếc, giá 219.000đ ạ!"))
+                .isTrue();
+        assertThat(LlmOutputGuard.passesReplyPhoneGuard(source, "Dạ chốt đơn SĐT 0912345678 ạ."))
+                .isTrue();
+        assertThat(LlmOutputGuard.passesReplyPhoneGuard(source, "Dạ gọi số 0987654321 giúp em ạ."))
+                .isFalse();
+    }
 }
