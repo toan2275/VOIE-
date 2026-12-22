@@ -14,6 +14,10 @@ public interface RoleRepository extends JpaRepository<Role, String> {
 
     Optional<Role> findByName(String name);
 
+    Optional<Role> findByCodeIgnoreCase(String code);
+
+    List<Role> findAllByOrderByCodeAsc();
+
     Optional<Role> findByIsDefaultTrue();
 
     @Query(value = """

@@ -21,14 +21,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/audit-logs")
 @RequiredArgsConstructor
-@Tag(name = "Audit Logs (Skeleton)", description = "System activity & compliance audit trail")
+@Tag(name = "Audit Logs", description = "System activity & compliance audit trail")
 public class AuditLogController {
 
     private final AuditLogService auditLogService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('PERM_ADMIN_MANAGE')")
-    @Operation(summary = "[Skeleton] Query audit logs by module")
+    @Operation(summary = "Query system audit logs by module with pagination")
     public BaseResponse<PageResponse<AuditLogResponse>> getAuditLogs(
             @RequestParam(required = false) String moduleName,
             @RequestParam(defaultValue = "0") @Min(0) int page,

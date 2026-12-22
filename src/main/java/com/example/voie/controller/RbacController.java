@@ -23,28 +23,28 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/rbac")
 @RequiredArgsConstructor
-@Tag(name = "RBAC Administration (Skeleton)", description = "Roles & permissions matrix administration")
+@Tag(name = "RBAC Administration", description = "Roles & permissions matrix administration")
 public class RbacController {
 
     private final RbacManagementService rbacManagementService;
 
     @GetMapping("/roles")
     @PreAuthorize("hasAuthority('PERM_ADMIN_MANAGE')")
-    @Operation(summary = "[Skeleton] List all roles with mapped permission codes")
+    @Operation(summary = "List all roles with mapped permission codes")
     public BaseResponse<List<RoleItemResponse>> getRoles() {
         return BaseResponse.success(rbacManagementService.getRoles());
     }
 
     @GetMapping("/permissions")
     @PreAuthorize("hasAuthority('PERM_ADMIN_MANAGE')")
-    @Operation(summary = "[Skeleton] List all system permissions")
+    @Operation(summary = "List all system permissions")
     public BaseResponse<List<PermissionItemResponse>> getPermissions() {
         return BaseResponse.success(rbacManagementService.getPermissions());
     }
 
     @PostMapping("/roles")
     @PreAuthorize("hasAuthority('PERM_ADMIN_MANAGE')")
-    @Operation(summary = "[Skeleton] Create or update role and permission assignments")
+    @Operation(summary = "Create or update role and permission assignments")
     public BaseResponse<RoleItemResponse> upsertRole(@Valid @RequestBody UpsertRoleRequest request) {
         return BaseResponse.success(rbacManagementService.upsertRole(request));
     }

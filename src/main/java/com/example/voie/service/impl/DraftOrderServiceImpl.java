@@ -25,6 +25,7 @@ import com.example.voie.repository.DraftOrderRepository;
 import com.example.voie.repository.ProductRepository;
 import com.example.voie.repository.ProductVariantRepository;
 import com.example.voie.security.SecurityUtils;
+import com.example.voie.service.AuditLogService;
 import com.example.voie.service.CustomerService;
 import com.example.voie.service.DraftOrderService;
 import com.example.voie.utils.TextUtils;
@@ -54,6 +55,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
     private final CatalogVariantResolver variantResolver;
     private final ConversationSessionRepository conversationSessionRepository;
     private final CustomerService customerService;
+    private final AuditLogService auditLogService;
     private final DraftOrderMapper draftOrderMapper;
 
     @Override
@@ -184,6 +186,20 @@ public class DraftOrderServiceImpl implements DraftOrderService {
 
         DraftOrder saved = draftOrderRepository.save(order);
         syncLinkedConversationsOnOrderReview(saved, targetStatus);
+        auditLogService.record(
+                "ORDER",
+                "ORDER_" + targetStatus.name(),
+                "DraftOrder",
+                saved.getId(),
+                "Chuyển đơn #" + saved.getOrderCode() + " từ " + currentStatus + " sang " + targetStatus,
+                java.util.Map.of("status", currentStatus.name(), "order_code", saved.getOrderCode()),
+                java.util.Map.of(
+                        "status", targetStatus.name(),
+                        "order_code", saved.getOrderCode(),
+                        "total_amount_vnd", saved.getTotalAmountVnd() != null ? saved.getTotalAmountVnd() : 0,
+                        "cancel_reason", saved.getCancelReason() != null ? saved.getCancelReason() : ""
+                )
+        );
         return draftOrderMapper.toResponse(saved);
     }
 

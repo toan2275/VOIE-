@@ -11,5 +11,7 @@ public interface UserProfileRepository extends JpaRepository<UserProfile, String
 
     Optional<UserProfile> findByAccountId(String accountId);
 
+    Optional<UserProfile> findByEmailIgnoreCase(String email);
+
     boolean existsByEmail(String email);
 }

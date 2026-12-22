@@ -22,5 +22,7 @@ public class AuditLogResponse {
     private String entityType;
     private String entityId;
     private String summary;
+    private String beforeJson;
+    private String afterJson;
     private LocalDateTime createdAt;
 }
