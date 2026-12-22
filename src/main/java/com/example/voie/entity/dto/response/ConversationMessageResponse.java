@@ -23,5 +23,6 @@ public class ConversationMessageResponse {
     private String intent;
     private String externalMessageId;
     private Boolean isAiSuggested;
+    private Integer orderRound;
     private LocalDateTime sentAt;
 }

@@ -130,6 +130,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .status(ConversationStatus.OPEN)
                 .assignedTo(assignedTo)
                 .unreadCount(0)
+                .currentOrderRound(1)
                 .lastMessageAt(now)
                 .build();
 
@@ -143,6 +144,7 @@ public class ConversationServiceImpl implements ConversationService {
                     .senderName(customerName)
                     .messageText(text)
                     .isAiSuggested(false)
+                    .orderRound(resolveActiveRound(session))
                     .sentAt(now)
                     .build();
             messageRepository.save(firstMessage);
@@ -154,7 +156,7 @@ public class ConversationServiceImpl implements ConversationService {
         }
 
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -166,7 +168,7 @@ public class ConversationServiceImpl implements ConversationService {
     public ConversationSessionResponse getConversationById(String id) {
         ConversationSession session = findSessionOrThrow(id);
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -180,7 +182,7 @@ public class ConversationServiceImpl implements ConversationService {
         session.setUnreadCount(0);
         session = conversationRepository.save(session);
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -191,13 +193,20 @@ public class ConversationServiceImpl implements ConversationService {
     @Transactional
     public ConversationSessionResponse updateStatus(String id, UpdateConversationStatusRequest request) {
         ConversationSession session = findSessionOrThrow(id);
+        boolean reopeningToActive = (request.getStatus() == ConversationStatus.OPEN
+                || request.getStatus() == ConversationStatus.IN_PROGRESS)
+                && (session.getStatus() == ConversationStatus.CLOSED
+                || isTerminalOrder(session.getLinkedDraftOrder()));
+        if (reopeningToActive) {
+            advanceOrderRoundForReopenedThread(session, LocalDateTime.now());
+        }
         session.setStatus(request.getStatus());
         if (request.getAssignedTo() != null && !request.getAssignedTo().isBlank()) {
             session.setAssignedTo(request.getAssignedTo().trim());
         }
         session = conversationRepository.save(session);
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -210,6 +219,12 @@ public class ConversationServiceImpl implements ConversationService {
         ConversationSession session = findSessionOrThrow(conversationId);
         LocalDateTime now = LocalDateTime.now();
         String trimmedText = request.getMessageText().trim();
+
+        if (request.getSenderType() == MessageSenderType.CUSTOMER
+                && (session.getStatus() == ConversationStatus.CLOSED
+                || isTerminalOrder(session.getLinkedDraftOrder()))) {
+            advanceOrderRoundForReopenedThread(session, now);
+        }
 
         String senderName = request.getSenderName();
         if (senderName == null || senderName.isBlank()) {
@@ -232,6 +247,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .messageText(trimmedText)
                 .intent(trimToNull(request.getIntent()))
                 .isAiSuggested(Boolean.TRUE.equals(request.getIsAiSuggested()))
+                .orderRound(resolveActiveRound(session))
                 .sentAt(now)
                 .build());
 
@@ -264,16 +280,21 @@ public class ConversationServiceImpl implements ConversationService {
             boolean useLlm,
             LlmOptionsRequest llmOptions) {
         ConversationSession session = findSessionOrThrow(conversationId);
-        List<ConversationMessage> allMessages = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        List<ConversationMessage> allMessages = messageRepository.findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId());
+        int activeRound = resolveActiveRound(session);
+        List<ConversationMessage> roundMessages = allMessages.stream()
+                .filter(msg -> (msg.getOrderRound() == null ? 1 : msg.getOrderRound()) == activeRound)
+                .toList();
 
         List<ConversationMessage> targetMessages;
         if (selectedMessageIds != null && !selectedMessageIds.isEmpty()) {
             Set<String> selectedSet = new HashSet<>(selectedMessageIds);
-            targetMessages = allMessages.stream()
+            List<ConversationMessage> filteredSelected = roundMessages.stream()
                     .filter(msg -> selectedSet.contains(msg.getId()))
                     .toList();
+            targetMessages = !filteredSelected.isEmpty() ? filteredSelected : roundMessages;
         } else {
-            targetMessages = allMessages;
+            targetMessages = roundMessages;
         }
 
         if (targetMessages.isEmpty()) {
@@ -429,7 +450,10 @@ public class ConversationServiceImpl implements ConversationService {
         if (existingOpt.isPresent()) {
             ConversationSession existing = existingOpt.get();
             boolean changed = false;
-            if (existing.getLinkedDraftOrder() == null && comment.getDraftOrder() != null) {
+            boolean canSyncOriginalCommentOrder = resolveActiveRound(existing) == 1
+                    && existing.getStatus() != ConversationStatus.CLOSED
+                    && !isTerminalOrder(comment.getDraftOrder());
+            if (existing.getLinkedDraftOrder() == null && comment.getDraftOrder() != null && canSyncOriginalCommentOrder) {
                 existing.setLinkedDraftOrder(comment.getDraftOrder());
                 ConversationStatus mappedStatus = mapConversationStatusForOrder(comment.getDraftOrder());
                 if (mappedStatus != null) {
@@ -440,7 +464,8 @@ public class ConversationServiceImpl implements ConversationService {
             }
             if (comment.getReplyStatus() == CommentReplyStatus.REPLIED
                     && comment.getAiReplyText() != null
-                    && !comment.getAiReplyText().isBlank()) {
+                    && !comment.getAiReplyText().isBlank()
+                    && resolveActiveRound(existing) == 1) {
                 boolean added = appendApprovedCommentReplyIfMissing(
                         existing,
                         comment.getAiReplyText(),
@@ -481,6 +506,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .assignedTo(SecurityUtils.getCurrentUsername())
                 .linkedDraftOrder(linkedOrder)
                 .unreadCount(0)
+                .currentOrderRound(1)
                 .lastMessageAt(now)
                 .lastMessagePreview(truncate(previewText, 240))
                 .build();
@@ -499,6 +525,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("VOIE Sale Posts")
                 .messageText(truncate(postContextText, 4000))
                 .isAiSuggested(false)
+                .orderRound(1)
                 .sentAt(now.minusSeconds(2))
                 .build());
 
@@ -509,6 +536,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .messageText(truncate(comment.getCommentText(), 4000))
                 .intent(comment.getIntent() != null ? comment.getIntent().name() : null)
                 .isAiSuggested(false)
+                .orderRound(1)
                 .sentAt(now.minusSeconds(1))
                 .build());
 
@@ -519,6 +547,7 @@ public class ConversationServiceImpl implements ConversationService {
                     .senderName("VOIE Shop")
                     .messageText(truncate(comment.getAiReplyText(), 4000))
                     .isAiSuggested(true)
+                    .orderRound(1)
                     .sentAt(now)
                     .build());
         }
@@ -555,6 +584,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .customerName(resolvedCustomer)
                 .status(ConversationStatus.OPEN)
                 .unreadCount(0)
+                .currentOrderRound(1)
                 .lastMessageAt(now)
                 .lastMessagePreview(truncate(postContextText, 240))
                 .build());
@@ -565,6 +595,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("VOIE Store")
                 .messageText(truncate(postContextText, 4000))
                 .isAiSuggested(false)
+                .orderRound(1)
                 .sentAt(now.minusSeconds(1))
                 .build());
 
@@ -573,7 +604,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private void ensureDirectWelcomeTurnIfEmpty(ConversationSession session, SalePost post) {
-        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId());
         boolean hasHumanOrStaffTurn = current.stream()
                 .anyMatch(msg -> msg.getSenderType() != MessageSenderType.SYSTEM);
         if (hasHumanOrStaffTurn) {
@@ -624,6 +655,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("Trợ lý AI VOIE")
                 .messageText(welcomeText)
                 .isAiSuggested(true)
+                .orderRound(resolveActiveRound(session))
                 .sentAt(now)
                 .build());
         session.setLastMessageAt(now);
@@ -636,10 +668,10 @@ public class ConversationServiceImpl implements ConversationService {
             String replyText,
             LocalDateTime repliedAt) {
         String cleanReply = trimToNull(replyText);
-        if (cleanReply == null) {
+        if (cleanReply == null || resolveActiveRound(session) > 1) {
             return false;
         }
-        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId());
         boolean alreadyPresent = current.stream()
                 .anyMatch(msg -> msg.getSenderType() == MessageSenderType.STAFF
                         && cleanReply.equals(trimToNull(msg.getMessageText())));
@@ -664,6 +696,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("VOIE Shop")
                 .messageText(truncate(cleanReply, 4000))
                 .isAiSuggested(true)
+                .orderRound(1)
                 .sentAt(candidateTime)
                 .build());
 
@@ -718,6 +751,7 @@ public class ConversationServiceImpl implements ConversationService {
                         .senderName("Trợ lý AI VOIE")
                         .messageText(truncate(aiReply, 4000))
                         .isAiSuggested(true)
+                        .orderRound(resolveActiveRound(refreshed))
                         .sentAt(replyAt)
                         .build());
                 refreshed.setLastMessageAt(replyAt);
@@ -981,7 +1015,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     private DraftOrderItem resolveLinkedOrderFirstItem(ConversationSession session) {
         DraftOrder order = session.getLinkedDraftOrder();
-        if (order == null || order.getItems() == null || order.getItems().isEmpty()) {
+        if (order == null || isTerminalOrder(order) || order.getItems() == null || order.getItems().isEmpty()) {
             return null;
         }
         return order.getItems().stream()
@@ -1004,7 +1038,7 @@ public class ConversationServiceImpl implements ConversationService {
             String commentId,
             String threadToken) {
         List<ShopInboxSessionResponse.ShopInboxMessageItem> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(msg -> ShopInboxSessionResponse.ShopInboxMessageItem.builder()
                         .id(msg.getId())
@@ -1124,6 +1158,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .aiLastIntent(session.getAiLastIntent())
                 .aiSuggestedReply(session.getAiSuggestedReply())
                 .lastExtractedJson(session.getLastExtractedJson())
+                .currentOrderRound(resolveActiveRound(session))
                 .lastMessageAt(session.getLastMessageAt())
                 .messages(messages)
                 .build();
@@ -1138,8 +1173,60 @@ public class ConversationServiceImpl implements ConversationService {
                 .intent(msg.getIntent())
                 .externalMessageId(msg.getExternalMessageId())
                 .isAiSuggested(msg.getIsAiSuggested())
+                .orderRound(msg.getOrderRound() != null ? msg.getOrderRound() : 1)
                 .sentAt(msg.getSentAt())
                 .build();
+    }
+
+    private int resolveActiveRound(ConversationSession session) {
+        return session != null && session.getCurrentOrderRound() != null && session.getCurrentOrderRound() > 0
+                ? session.getCurrentOrderRound()
+                : 1;
+    }
+
+    private boolean isTerminalOrder(DraftOrder order) {
+        if (order == null || order.getStatus() == null) {
+            return false;
+        }
+        return order.getStatus() == OrderStatus.CONFIRMED
+                || order.getStatus() == OrderStatus.REJECTED
+                || order.getStatus() == OrderStatus.CANCELLED;
+    }
+
+    private void advanceOrderRoundForReopenedThread(ConversationSession session, LocalDateTime now) {
+        int nextRound = resolveActiveRound(session) + 1;
+        DraftOrder previousOrder = session.getLinkedDraftOrder();
+        String dividerText;
+        if (previousOrder != null) {
+            String statusText = switch (previousOrder.getStatus()) {
+                case CONFIRMED -> "Đã chốt đơn";
+                case CANCELLED -> "Đã hủy đơn";
+                case REJECTED -> "Đã từ chối";
+                case PENDING_REVIEW -> "Trước đó";
+            };
+            dividerText = String.format("Đơn #%s (%s) đã kết thúc — bắt đầu lượt tư vấn / đơn hàng mới.",
+                    previousOrder.getOrderCode(), statusText);
+        } else {
+            dividerText = "Bắt đầu lượt tư vấn / đơn hàng mới.";
+        }
+
+        session.setCurrentOrderRound(nextRound);
+        session.setLinkedDraftOrder(null);
+        session.setAiSummary(null);
+        session.setAiLastIntent(null);
+        session.setAiSuggestedReply(null);
+        session.setLastExtractedJson(null);
+        conversationRepository.save(session);
+
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.SYSTEM)
+                .senderName("Hệ thống VOIE")
+                .messageText(dividerText)
+                .isAiSuggested(false)
+                .orderRound(nextRound)
+                .sentAt(now.minusNanos(100000))
+                .build());
     }
 
     private String truncate(String value, int maxLen) {

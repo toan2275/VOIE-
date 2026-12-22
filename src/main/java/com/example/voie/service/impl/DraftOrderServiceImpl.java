@@ -193,14 +193,11 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             return;
         }
         for (ConversationSession session : linkedSessions) {
-            if (targetStatus == OrderStatus.CONFIRMED || targetStatus == OrderStatus.REJECTED) {
+            if (targetStatus == OrderStatus.CONFIRMED
+                    || targetStatus == OrderStatus.REJECTED
+                    || targetStatus == OrderStatus.CANCELLED) {
                 session.setStatus(ConversationStatus.CLOSED);
                 session.setUnreadCount(0);
-                conversationSessionRepository.save(session);
-            } else if (targetStatus == OrderStatus.CANCELLED
-                    && (session.getStatus() == ConversationStatus.CONVERTED_TO_ORDER
-                        || session.getStatus() == ConversationStatus.CLOSED)) {
-                session.setStatus(ConversationStatus.IN_PROGRESS);
                 conversationSessionRepository.save(session);
             }
         }
