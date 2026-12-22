@@ -7,4 +7,6 @@ import java.util.List;
 
 public interface ConversationMessageRepository extends JpaRepository<ConversationMessage, String> {
     List<ConversationMessage> findByConversation_IdOrderBySentAtAsc(String conversationId);
+
+    List<ConversationMessage> findByConversation_IdOrderByOrderRoundAscSentAtAsc(String conversationId);
 }

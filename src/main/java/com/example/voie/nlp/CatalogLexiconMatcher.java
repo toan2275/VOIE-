@@ -143,15 +143,14 @@ public class CatalogLexiconMatcher {
         Map<String, List<Product>> asciiPhraseToProducts = new LinkedHashMap<>();
 
         for (Product product : activeProducts) {
-            Set<String> rawPhrases = new LinkedHashSet<>();
-            rawPhrases.add(product.getSku());
-            rawPhrases.add(product.getName());
-            rawPhrases.addAll(catalogMapper.parseAliases(product.getAliasesJson()));
-            for (String raw : rawPhrases) {
-                String ascii = TextUtils.normalizeLookup(raw);
-                if (!ascii.isEmpty()) {
-                    asciiPhraseToProducts.computeIfAbsent(ascii, k -> new ArrayList<>()).add(product);
-                }
+            Set<String> asciiPhrasesForProduct = new LinkedHashSet<>();
+            addNormalizedPhrase(asciiPhrasesForProduct, product.getSku());
+            addNormalizedPhrase(asciiPhrasesForProduct, product.getName());
+            for (String alias : catalogMapper.parseAliases(product.getAliasesJson())) {
+                addNormalizedPhrase(asciiPhrasesForProduct, alias);
+            }
+            for (String ascii : asciiPhrasesForProduct) {
+                asciiPhraseToProducts.computeIfAbsent(ascii, k -> new ArrayList<>()).add(product);
             }
         }
 
@@ -532,6 +531,13 @@ public class CatalogLexiconMatcher {
             sb.append(TYPO_ALIAS_HINTS.getOrDefault(tok, tok));
         }
         return sb.toString();
+    }
+
+    private void addNormalizedPhrase(Set<String> out, String raw) {
+        String ascii = TextUtils.normalizeLookup(raw);
+        if (!ascii.isEmpty()) {
+            out.add(ascii);
+        }
     }
 
     private int countWords(String phrase) {

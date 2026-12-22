@@ -126,7 +126,7 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total_elements").value(1));
 
-        // 8. Cancel confirmed order -> CANCELLED reopens conversation to IN_PROGRESS in active queue
+        // 8. Cancel confirmed order -> CANCELLED closes linked conversation & removes from active queue until customer replies again
         performPatch("/api/v1/orders/" + orderId + "/review", Map.of(
                 "status", "CANCELLED",
                 "note", "Khách báo đổi ý"
@@ -137,28 +137,52 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
 
         performGet("/api/v1/conversations-inbox/" + conversationId, adminToken)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.data.status").value("CLOSED"))
                 .andExpect(jsonPath("$.data.linked_draft_order_status").value("CANCELLED"));
 
         performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.total_elements").value(1));
+                .andExpect(jsonPath("$.data.total_elements").value(0));
 
-        // 9. Second DraftOrder rejected -> REJECTED closes linked conversation & removes from active queue
+        // 8b. Customer sends a new message after CANCELLED -> reopens conversation into round 2, detaches old cancelled order,
+        // and M3/ai-assist does NOT include the old cancelled PL-01 items
+        performPost("/api/v1/conversations-inbox/" + conversationId + "/messages", Map.of(
+                "sender_type", "CUSTOMER",
+                "message_text", "Cho mình đặt mới 1 áo sơ mi tay dài công sở màu xanh dương size L giao 12 Nguyễn Trãi Hà Nội sđt 0912345678"
+        ), adminToken)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.order_round").value(2));
+
+        performGet("/api/v1/conversations-inbox/" + conversationId, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("OPEN"))
+                .andExpect(jsonPath("$.data.current_order_round").value(2))
+                .andExpect(jsonPath("$.data.linked_draft_order_id").doesNotExist());
+
+        performPost("/api/v1/conversations-inbox/" + conversationId + "/ai-assist", Map.of(
+                "use_llm", false
+        ), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.m3_extraction.line_items.length()").value(1))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].sku").value("SM-01"))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].QTY").value(1))
+                .andExpect(jsonPath("$.data.m3_extraction.estimated_total_vnd").value(269000));
+
+        // 9. Second DraftOrder on round 2 rejected -> REJECTED closes linked conversation & removes from active queue
         MvcResult rejectedOrderRes = performPost("/api/v1/orders", Map.of(
-                "raw_message", "Đơn test bị từ chối",
+                "raw_message", "Cho mình đặt mới 1 áo sơ mi tay dài công sở màu xanh dương size L giao 12 Nguyễn Trãi Hà Nội sđt 0912345678",
                 "customer_name", "Hoàng Minh Anh",
                 "phone", "0912345678",
                 "shipping_address", "12 Nguyễn Trãi Hà Nội",
                 "source_conversation_id", conversationId,
                 "extraction_engine", "M3_hybrid_ner_norm",
                 "items", List.of(Map.of(
-                        "sku", "PL-01",
-                        "raw_product_text", "áo polo",
-                        "color", "Đen",
+                        "sku", "SM-01",
+                        "raw_product_text", "áo sơ mi",
+                        "color", "Xanh dương",
                         "size", "L",
                         "quantity", 1,
-                        "unit_price_vnd", 249000
+                        "unit_price_vnd", 269000
                 ))
         ), adminToken)
                 .andExpect(status().isCreated())
@@ -182,16 +206,27 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total_elements").value(0));
 
-        // 10. Customer replying to a CLOSED conversation reopens it to OPEN in active queue
+        // 10. Customer replying to a CLOSED conversation reopens it to OPEN in round 3 without leaking old order items
         performPost("/api/v1/conversations-inbox/" + conversationId + "/messages", Map.of(
                 "sender_type", "CUSTOMER",
-                "message_text", "Shop ơi cho mình đặt lại mẫu khác nhé"
+                "message_text", "Shop ơi cho mình đặt lại 1 áo thun cổ tròn màu trắng size M nhé"
         ), adminToken)
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.order_round").value(3));
 
         performGet("/api/v1/conversations-inbox?activeOnly=true&keyword=Minh", adminToken)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total_elements").value(1));
+
+        performPost("/api/v1/conversations-inbox/" + conversationId + "/ai-assist", Map.of(
+                "use_llm", false
+        ), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conversation.current_order_round").value(3))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items.length()").value(1))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].sku").value("AT-01"))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].QTY").value(1))
+                .andExpect(jsonPath("$.data.m3_extraction.estimated_total_vnd").value(159000));
     }
 
     @Test
@@ -239,5 +274,76 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
         performGet("/api/v1/catalog/variants/AT-01")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
+    }
+
+    @Test
+    @DisplayName("Order round isolation on SalePost Shop Inbox: ordering after CONFIRMED does not recount round 1 items")
+    void orderRoundIsolationOnSalePostShopInboxAfterConfirm() throws Exception {
+        String adminToken = loginAndGetAccessToken("admin", "Admin@123");
+
+        MvcResult postRes = performPost("/api/v1/posts", Map.of(
+                "post_code", "POST-ROUND-ISO",
+                "platform", "INTERNAL",
+                "product_sku", "AT-01",
+                "title", "Áo thun cổ tròn test vòng đơn",
+                "content", "Đủ màu Đen, Trắng size M/L giá 159k",
+                "price_vnd", 159000,
+                "status", "PUBLISHED"
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        String postId = objectMapper.readTree(postRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        // Round 1: customer orders 2 black L via direct shop inbox
+        MvcResult openRes = performPost("/api/v1/posts/" + postId + "/shop-inbox", Map.of(
+                "customer_name", "Khách Mua Tiếp",
+                "initial_message", "Cho mình 2 cái màu đen size L giao 12 Nguyễn Trãi Hà Nội sđt 0912345678"
+        ), null).andExpect(status().isOk()).andReturn();
+        JsonNode inboxJson = objectMapper.readTree(openRes.getResponse().getContentAsString()).path("data");
+        String convId = inboxJson.path("conversation_id").asText();
+        String threadToken = inboxJson.path("thread_token").asText();
+
+        MvcResult order1Res = performPost("/api/v1/orders", Map.of(
+                "raw_message", "Cho mình 2 cái màu đen size L giao 12 Nguyễn Trãi Hà Nội sđt 0912345678",
+                "customer_name", "Khách Mua Tiếp",
+                "phone", "0912345678",
+                "shipping_address", "12 Nguyễn Trãi Hà Nội",
+                "source_conversation_id", convId,
+                "extraction_engine", "M3_hybrid_ner_norm",
+                "items", List.of(Map.of(
+                        "sku", "AT-01",
+                        "raw_product_text", "Áo thun cổ tròn",
+                        "color", "Đen",
+                        "size", "L",
+                        "quantity", 2,
+                        "unit_price_vnd", 159000
+                ))
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        String order1Id = objectMapper.readTree(order1Res.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        // Confirm round 1 order -> closes conversation
+        performPatch("/api/v1/orders/" + order1Id + "/review", Map.of("status", "CONFIRMED"), adminToken)
+                .andExpect(status().isOk());
+
+        performGet("/api/v1/conversations-inbox/" + convId, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CLOSED"));
+
+        // Round 2: customer sends another order message -> reopens into round 2 & only extracts round 2 (1 x Trắng M = 159000)
+        performPost("/api/v1/posts/" + postId + "/shop-inbox/messages", Map.of(
+                "thread_token", threadToken,
+                "author_name", "Khách Mua Tiếp",
+                "message_text", "Cho thêm 1 cái màu trắng size M nữa shop"
+        ), null).andExpect(status().isCreated());
+
+        performPost("/api/v1/conversations-inbox/" + convId + "/ai-assist", Map.of("use_llm", false), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conversation.status").value("OPEN"))
+                .andExpect(jsonPath("$.data.conversation.current_order_round").value(2))
+                .andExpect(jsonPath("$.data.conversation.linked_draft_order_id").doesNotExist())
+                .andExpect(jsonPath("$.data.m3_extraction.line_items.length()").value(1))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].sku").value("AT-01"))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].ATTR_COLOR").value("Trắng"))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].ATTR_SIZE").value("M"))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].QTY").value(1))
+                .andExpect(jsonPath("$.data.m3_extraction.estimated_total_vnd").value(159000));
     }
 }

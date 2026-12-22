@@ -36,6 +36,7 @@ public class ConversationSessionResponse {
     private String aiLastIntent;
     private String aiSuggestedReply;
     private String lastExtractedJson;
+    private Integer currentOrderRound;
     private LocalDateTime lastMessageAt;
     private List<ConversationMessageResponse> messages;
 }
