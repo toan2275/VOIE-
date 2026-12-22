@@ -54,4 +54,8 @@ public class ConversationMessage extends BaseEntity {
     @Column(name = "sent_at", nullable = false)
     @Builder.Default
     private LocalDateTime sentAt = LocalDateTime.now();
+
+    @Column(name = "order_round", nullable = false)
+    @Builder.Default
+    private Integer orderRound = 1;
 }

@@ -1,5 +1,6 @@
 package com.example.voie.service.impl;
 
+import com.example.voie.entity.CatalogColor;
 import com.example.voie.entity.ConversationMessage;
 import com.example.voie.entity.ConversationSession;
 import com.example.voie.entity.Customer;
@@ -7,6 +8,7 @@ import com.example.voie.entity.DraftOrder;
 import com.example.voie.entity.DraftOrderItem;
 import com.example.voie.entity.PostComment;
 import com.example.voie.entity.Product;
+import com.example.voie.entity.ProductVariant;
 import com.example.voie.entity.SalePost;
 import com.example.voie.entity.dto.request.AppendConversationMessageRequest;
 import com.example.voie.entity.dto.request.AssistConversationRequest;
@@ -21,6 +23,7 @@ import com.example.voie.entity.dto.response.ConversationAiAssistResponse;
 import com.example.voie.entity.dto.response.ConversationAiWorkspaceResponse;
 import com.example.voie.entity.dto.response.ConversationMessageResponse;
 import com.example.voie.entity.dto.response.ConversationSessionResponse;
+import com.example.voie.entity.dto.response.ExtractionWarningResponse;
 import com.example.voie.entity.dto.response.FieldResultResponse;
 import com.example.voie.entity.dto.response.LineOrderItemResponse;
 import com.example.voie.entity.dto.response.MultiTurnExtractResponse;
@@ -36,10 +39,14 @@ import com.example.voie.entity.enums.PostPlatform;
 import com.example.voie.exception.BadRequestException;
 import com.example.voie.exception.ErrorCode;
 import com.example.voie.exception.NotFoundException;
+import com.example.voie.nlp.CatalogVariantResolver;
+import com.example.voie.repository.CatalogColorRepository;
 import com.example.voie.repository.ConversationMessageRepository;
 import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.CustomerRepository;
 import com.example.voie.repository.PostCommentRepository;
+import com.example.voie.repository.ProductRepository;
+import com.example.voie.repository.ProductVariantRepository;
 import com.example.voie.repository.SalePostRepository;
 import com.example.voie.security.SecurityUtils;
 import com.example.voie.service.ConversationService;
@@ -79,6 +86,10 @@ public class ConversationServiceImpl implements ConversationService {
     private final CustomerRepository customerRepository;
     private final PostCommentRepository postCommentRepository;
     private final SalePostRepository salePostRepository;
+    private final ProductRepository productRepository;
+    private final ProductVariantRepository productVariantRepository;
+    private final CatalogColorRepository catalogColorRepository;
+    private final CatalogVariantResolver variantResolver;
     private final ExtractionService extractionService;
     private final LlmAssistantService llmAssistantService;
     private final ObjectMapper objectMapper;
@@ -119,6 +130,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .status(ConversationStatus.OPEN)
                 .assignedTo(assignedTo)
                 .unreadCount(0)
+                .currentOrderRound(1)
                 .lastMessageAt(now)
                 .build();
 
@@ -132,6 +144,7 @@ public class ConversationServiceImpl implements ConversationService {
                     .senderName(customerName)
                     .messageText(text)
                     .isAiSuggested(false)
+                    .orderRound(resolveActiveRound(session))
                     .sentAt(now)
                     .build();
             messageRepository.save(firstMessage);
@@ -143,7 +156,7 @@ public class ConversationServiceImpl implements ConversationService {
         }
 
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -155,7 +168,7 @@ public class ConversationServiceImpl implements ConversationService {
     public ConversationSessionResponse getConversationById(String id) {
         ConversationSession session = findSessionOrThrow(id);
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -169,7 +182,7 @@ public class ConversationServiceImpl implements ConversationService {
         session.setUnreadCount(0);
         session = conversationRepository.save(session);
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -180,13 +193,20 @@ public class ConversationServiceImpl implements ConversationService {
     @Transactional
     public ConversationSessionResponse updateStatus(String id, UpdateConversationStatusRequest request) {
         ConversationSession session = findSessionOrThrow(id);
+        boolean reopeningToActive = (request.getStatus() == ConversationStatus.OPEN
+                || request.getStatus() == ConversationStatus.IN_PROGRESS)
+                && (session.getStatus() == ConversationStatus.CLOSED
+                || isTerminalOrder(session.getLinkedDraftOrder()));
+        if (reopeningToActive) {
+            advanceOrderRoundForReopenedThread(session, LocalDateTime.now());
+        }
         session.setStatus(request.getStatus());
         if (request.getAssignedTo() != null && !request.getAssignedTo().isBlank()) {
             session.setAssignedTo(request.getAssignedTo().trim());
         }
         session = conversationRepository.save(session);
         List<ConversationMessageResponse> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(this::toMessageResponse)
                 .toList();
@@ -199,6 +219,12 @@ public class ConversationServiceImpl implements ConversationService {
         ConversationSession session = findSessionOrThrow(conversationId);
         LocalDateTime now = LocalDateTime.now();
         String trimmedText = request.getMessageText().trim();
+
+        if (request.getSenderType() == MessageSenderType.CUSTOMER
+                && (session.getStatus() == ConversationStatus.CLOSED
+                || isTerminalOrder(session.getLinkedDraftOrder()))) {
+            advanceOrderRoundForReopenedThread(session, now);
+        }
 
         String senderName = request.getSenderName();
         if (senderName == null || senderName.isBlank()) {
@@ -221,6 +247,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .messageText(trimmedText)
                 .intent(trimToNull(request.getIntent()))
                 .isAiSuggested(Boolean.TRUE.equals(request.getIsAiSuggested()))
+                .orderRound(resolveActiveRound(session))
                 .sentAt(now)
                 .build());
 
@@ -253,16 +280,21 @@ public class ConversationServiceImpl implements ConversationService {
             boolean useLlm,
             LlmOptionsRequest llmOptions) {
         ConversationSession session = findSessionOrThrow(conversationId);
-        List<ConversationMessage> allMessages = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        List<ConversationMessage> allMessages = messageRepository.findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId());
+        int activeRound = resolveActiveRound(session);
+        List<ConversationMessage> roundMessages = allMessages.stream()
+                .filter(msg -> (msg.getOrderRound() == null ? 1 : msg.getOrderRound()) == activeRound)
+                .toList();
 
         List<ConversationMessage> targetMessages;
         if (selectedMessageIds != null && !selectedMessageIds.isEmpty()) {
             Set<String> selectedSet = new HashSet<>(selectedMessageIds);
-            targetMessages = allMessages.stream()
+            List<ConversationMessage> filteredSelected = roundMessages.stream()
                     .filter(msg -> selectedSet.contains(msg.getId()))
                     .toList();
+            targetMessages = !filteredSelected.isEmpty() ? filteredSelected : roundMessages;
         } else {
-            targetMessages = allMessages;
+            targetMessages = roundMessages;
         }
 
         if (targetMessages.isEmpty()) {
@@ -286,7 +318,8 @@ public class ConversationServiceImpl implements ConversationService {
                 .llm(llmOptions)
                 .build());
 
-        applyInheritedPostProductToExtraction(session, m3Extraction);
+        applyInheritedPostProductAndValidateVariants(session, turns, m3Extraction);
+        SalePost inheritedPost = resolveInheritedPost(session);
 
         ConversationAiAssistResponse llmAssist = llmAssistantService.assistConversation(
                 AssistConversationRequest.builder()
@@ -295,6 +328,9 @@ public class ConversationServiceImpl implements ConversationService {
                         .turns(turns)
                         .useLlm(useLlm)
                         .llm(llmOptions)
+                        .postTitle(inheritedPost != null ? inheritedPost.getTitle() : null)
+                        .postContent(inheritedPost != null ? inheritedPost.getContent() : null)
+                        .postPriceVnd(inheritedPost != null ? inheritedPost.getPriceVnd() : null)
                         .build(),
                 m3Extraction
         );
@@ -414,7 +450,10 @@ public class ConversationServiceImpl implements ConversationService {
         if (existingOpt.isPresent()) {
             ConversationSession existing = existingOpt.get();
             boolean changed = false;
-            if (existing.getLinkedDraftOrder() == null && comment.getDraftOrder() != null) {
+            boolean canSyncOriginalCommentOrder = resolveActiveRound(existing) == 1
+                    && existing.getStatus() != ConversationStatus.CLOSED
+                    && !isTerminalOrder(comment.getDraftOrder());
+            if (existing.getLinkedDraftOrder() == null && comment.getDraftOrder() != null && canSyncOriginalCommentOrder) {
                 existing.setLinkedDraftOrder(comment.getDraftOrder());
                 ConversationStatus mappedStatus = mapConversationStatusForOrder(comment.getDraftOrder());
                 if (mappedStatus != null) {
@@ -425,7 +464,8 @@ public class ConversationServiceImpl implements ConversationService {
             }
             if (comment.getReplyStatus() == CommentReplyStatus.REPLIED
                     && comment.getAiReplyText() != null
-                    && !comment.getAiReplyText().isBlank()) {
+                    && !comment.getAiReplyText().isBlank()
+                    && resolveActiveRound(existing) == 1) {
                 boolean added = appendApprovedCommentReplyIfMissing(
                         existing,
                         comment.getAiReplyText(),
@@ -466,6 +506,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .assignedTo(SecurityUtils.getCurrentUsername())
                 .linkedDraftOrder(linkedOrder)
                 .unreadCount(0)
+                .currentOrderRound(1)
                 .lastMessageAt(now)
                 .lastMessagePreview(truncate(previewText, 240))
                 .build();
@@ -484,6 +525,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("VOIE Sale Posts")
                 .messageText(truncate(postContextText, 4000))
                 .isAiSuggested(false)
+                .orderRound(1)
                 .sentAt(now.minusSeconds(2))
                 .build());
 
@@ -494,6 +536,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .messageText(truncate(comment.getCommentText(), 4000))
                 .intent(comment.getIntent() != null ? comment.getIntent().name() : null)
                 .isAiSuggested(false)
+                .orderRound(1)
                 .sentAt(now.minusSeconds(1))
                 .build());
 
@@ -504,6 +547,7 @@ public class ConversationServiceImpl implements ConversationService {
                     .senderName("VOIE Shop")
                     .messageText(truncate(comment.getAiReplyText(), 4000))
                     .isAiSuggested(true)
+                    .orderRound(1)
                     .sentAt(now)
                     .build());
         }
@@ -540,6 +584,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .customerName(resolvedCustomer)
                 .status(ConversationStatus.OPEN)
                 .unreadCount(0)
+                .currentOrderRound(1)
                 .lastMessageAt(now)
                 .lastMessagePreview(truncate(postContextText, 240))
                 .build());
@@ -550,6 +595,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("VOIE Store")
                 .messageText(truncate(postContextText, 4000))
                 .isAiSuggested(false)
+                .orderRound(1)
                 .sentAt(now.minusSeconds(1))
                 .build());
 
@@ -558,7 +604,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private void ensureDirectWelcomeTurnIfEmpty(ConversationSession session, SalePost post) {
-        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId());
         boolean hasHumanOrStaffTurn = current.stream()
                 .anyMatch(msg -> msg.getSenderType() != MessageSenderType.SYSTEM);
         if (hasHumanOrStaffTurn) {
@@ -568,12 +614,40 @@ public class ConversationServiceImpl implements ConversationService {
         String customerLabel = session.getCustomerName() != null && !"Khách VOIE Shop".equals(session.getCustomerName())
                 ? " " + session.getCustomerName()
                 : "";
-        String welcomeText = String.format(
-                "Dạ chào%s, em là Trợ lý AI VOIE Shop! Mình đang quan tâm mẫu %s (%s) — anh/chị nhắn giúp em màu sắc, size áo hoặc SĐT & địa chỉ nhận hàng để shop tư vấn và lên đơn ngay ạ.",
-                customerLabel,
-                productLabel,
-                post.getPostCode()
-        );
+
+        String welcomeText;
+        if (post.getProduct() != null) {
+            List<ProductVariant> variants = productVariantRepository.findByProduct_IdOrderByVariantSkuAsc(post.getProduct().getId());
+            List<ProductVariant> inStockActive = variants.stream()
+                    .filter(v -> Boolean.TRUE.equals(v.getActive())
+                            && (v.getStockQuantity() == null || v.getStockQuantity() > 0))
+                    .toList();
+            if (inStockActive.isEmpty()) {
+                welcomeText = String.format(
+                        "Dạ chào%s, em là Trợ lý AI VOIE Shop! Rất tiếc mẫu %s (%s) hiện tạm hết toàn bộ phân loại sẵn hàng — anh/chị có thể nhắn tên mẫu khác hoặc để lại SĐT để shop tư vấn mẫu tương tự ngay ạ!",
+                        customerLabel,
+                        productLabel,
+                        post.getPostCode()
+                );
+            } else {
+                List<CatalogColor> allColors = catalogColorRepository.findAllByOrderByCodeAsc();
+                List<String> availableLabels = variantResolver.formatAvailableVariantLabels(inStockActive, allColors);
+                welcomeText = String.format(
+                        "Dạ chào%s, em là Trợ lý AI VOIE Shop! Mẫu %s (%s) hiện còn sẵn: %s — anh/chị nhắn giúp em màu sắc, size áo hoặc SĐT & địa chỉ nhận hàng để shop tư vấn và lên đơn ngay ạ.",
+                        customerLabel,
+                        productLabel,
+                        post.getPostCode(),
+                        String.join(", ", availableLabels)
+                );
+            }
+        } else {
+            welcomeText = String.format(
+                    "Dạ chào%s, em là Trợ lý AI VOIE Shop! Mình đang quan tâm mẫu %s (%s) — anh/chị nhắn giúp em màu sắc, size áo hoặc SĐT & địa chỉ nhận hàng để shop tư vấn và lên đơn ngay ạ.",
+                    customerLabel,
+                    productLabel,
+                    post.getPostCode()
+            );
+        }
         LocalDateTime now = LocalDateTime.now();
         messageRepository.save(ConversationMessage.builder()
                 .conversation(session)
@@ -581,6 +655,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("Trợ lý AI VOIE")
                 .messageText(welcomeText)
                 .isAiSuggested(true)
+                .orderRound(resolveActiveRound(session))
                 .sentAt(now)
                 .build());
         session.setLastMessageAt(now);
@@ -593,10 +668,10 @@ public class ConversationServiceImpl implements ConversationService {
             String replyText,
             LocalDateTime repliedAt) {
         String cleanReply = trimToNull(replyText);
-        if (cleanReply == null) {
+        if (cleanReply == null || resolveActiveRound(session) > 1) {
             return false;
         }
-        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderBySentAtAsc(session.getId());
+        List<ConversationMessage> current = messageRepository.findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId());
         boolean alreadyPresent = current.stream()
                 .anyMatch(msg -> msg.getSenderType() == MessageSenderType.STAFF
                         && cleanReply.equals(trimToNull(msg.getMessageText())));
@@ -621,6 +696,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .senderName("VOIE Shop")
                 .messageText(truncate(cleanReply, 4000))
                 .isAiSuggested(true)
+                .orderRound(1)
                 .sentAt(candidateTime)
                 .build());
 
@@ -656,7 +732,16 @@ public class ConversationServiceImpl implements ConversationService {
             String aiReply = workspace != null && workspace.getLlmAssist() != null
                     ? trimToNull(workspace.getLlmAssist().getSuggestedReply())
                     : null;
-            boolean autoReplyEnabled = post == null || Boolean.TRUE.equals(post.getAutoReplyEnabled());
+            boolean urgentStockOrCatalogReply = workspace != null && (
+                    (workspace.getM3Extraction() != null && Boolean.TRUE.equals(workspace.getM3Extraction().getOutOfStock()))
+                    || (workspace.getLlmAssist() != null && (
+                            "OUT_OF_STOCK_NOTICE".equals(workspace.getLlmAssist().getReplyMode())
+                            || "OUT_OF_CATALOG".equals(workspace.getLlmAssist().getUnderstoodIntent())
+                    ))
+            );
+            boolean autoReplyEnabled = post == null
+                    || Boolean.TRUE.equals(post.getAutoReplyEnabled())
+                    || urgentStockOrCatalogReply;
             if (aiReply != null && autoReplyEnabled) {
                 ConversationSession refreshed = findSessionOrThrow(session.getId());
                 LocalDateTime replyAt = LocalDateTime.now();
@@ -666,6 +751,7 @@ public class ConversationServiceImpl implements ConversationService {
                         .senderName("Trợ lý AI VOIE")
                         .messageText(truncate(aiReply, 4000))
                         .isAiSuggested(true)
+                        .orderRound(resolveActiveRound(refreshed))
                         .sentAt(replyAt)
                         .build());
                 refreshed.setLastMessageAt(replyAt);
@@ -678,8 +764,9 @@ public class ConversationServiceImpl implements ConversationService {
         return findSessionOrThrow(session.getId());
     }
 
-    private void applyInheritedPostProductToExtraction(
+    private void applyInheritedPostProductAndValidateVariants(
             ConversationSession session,
+            List<TurnInputRequest> turns,
             MultiTurnExtractResponse m3Extraction) {
         if (m3Extraction == null) {
             return;
@@ -688,11 +775,10 @@ public class ConversationServiceImpl implements ConversationService {
                 ? new LinkedHashMap<>(m3Extraction.getFields())
                 : new LinkedHashMap<>();
         FieldResultResponse currentItem = fields.get("ITEM");
-        if (currentItem != null && currentItem.getStatus() == FieldStatus.FOUND) {
-            return;
-        }
 
-        Product inheritedProduct = resolveInheritedPostProduct(session);
+        SalePost inheritedPost = resolveInheritedPost(session);
+        Product inheritedProduct = inheritedPost != null ? inheritedPost.getProduct() : null;
+        Integer inheritedPostPrice = inheritedPost != null ? inheritedPost.getPriceVnd() : null;
         DraftOrderItem fallbackOrderItem = resolveLinkedOrderFirstItem(session);
         String resolvedSku = inheritedProduct != null
                 ? inheritedProduct.getSku()
@@ -704,52 +790,211 @@ public class ConversationServiceImpl implements ConversationService {
                 ? inheritedProduct.getCategory().getCategoryCode()
                 : (fallbackOrderItem != null ? fallbackOrderItem.getCategoryCode() : null);
 
-        if (resolvedSku == null || resolvedName == null) {
-            return;
-        }
-
-        fields.put("ITEM", FieldResultResponse.builder()
-                .status(FieldStatus.FOUND)
-                .value(resolvedName)
-                .normalizedValue(resolvedSku)
-                .build());
-        m3Extraction.setFields(fields);
-
         List<LineOrderItemResponse> lineItems = m3Extraction.getLineItems() != null
                 ? new ArrayList<>(m3Extraction.getLineItems())
                 : new ArrayList<>();
-        if (lineItems.isEmpty()) {
-            FieldResultResponse color = fields.get("ATTR_COLOR");
-            FieldResultResponse size = fields.get("ATTR_SIZE");
-            FieldResultResponse qty = fields.get("QTY");
-            lineItems.add(LineOrderItemResponse.builder()
-                    .lineNo(1)
-                    .sku(resolvedSku)
-                    .categoryCode(resolvedCat)
-                    .rawProductText(resolvedName)
-                    .item(resolvedName)
-                    .itemStatus(FieldStatus.FOUND)
-                    .attrColor(color != null ? color.getValue() : null)
-                    .colorStatus(color != null ? color.getStatus() : FieldStatus.MISSING)
-                    .attrSize(size != null ? size.getValue() : null)
-                    .sizeStatus(size != null ? size.getStatus() : FieldStatus.MISSING)
-                    .qtyStatus(qty != null ? qty.getStatus() : FieldStatus.MISSING)
+
+        if ((currentItem == null || currentItem.getStatus() != FieldStatus.FOUND)
+                && (currentItem == null || currentItem.getStatus() != FieldStatus.OUT_OF_CATALOG)
+                && resolvedSku != null && resolvedName != null) {
+            fields.put("ITEM", FieldResultResponse.builder()
+                    .status(FieldStatus.FOUND)
+                    .value(resolvedName)
+                    .normalizedValue(resolvedSku)
                     .build());
-        } else {
-            for (LineOrderItemResponse line : lineItems) {
-                if (line.getItemStatus() != FieldStatus.FOUND && line.getSku() == null) {
-                    line.setSku(resolvedSku);
-                    line.setCategoryCode(resolvedCat);
-                    line.setRawProductText(resolvedName);
-                    line.setItem(resolvedName);
-                    line.setItemStatus(FieldStatus.FOUND);
+            m3Extraction.setFields(fields);
+
+            if (lineItems.isEmpty()) {
+                FieldResultResponse color = fields.get("ATTR_COLOR");
+                FieldResultResponse size = fields.get("ATTR_SIZE");
+                FieldResultResponse qty = fields.get("QTY");
+                Integer qtyVal = parseIntegerField(qty);
+                lineItems.add(LineOrderItemResponse.builder()
+                        .lineNo(1)
+                        .sku(resolvedSku)
+                        .categoryCode(resolvedCat)
+                        .rawProductText(resolvedName)
+                        .item(resolvedName)
+                        .itemStatus(FieldStatus.FOUND)
+                        .attrColor(color != null ? color.getValue() : null)
+                        .colorStatus(color != null ? color.getStatus() : FieldStatus.MISSING)
+                        .attrSize(size != null ? size.getValue() : null)
+                        .sizeStatus(size != null ? size.getStatus() : FieldStatus.MISSING)
+                        .qty(qtyVal)
+                        .qtyStatus(qtyVal != null && qtyVal > 0 ? FieldStatus.FOUND : FieldStatus.MISSING)
+                        .build());
+            } else {
+                for (LineOrderItemResponse line : lineItems) {
+                    if (line.getItemStatus() != FieldStatus.FOUND && line.getSku() == null) {
+                        line.setSku(resolvedSku);
+                        line.setCategoryCode(resolvedCat);
+                        line.setRawProductText(resolvedName);
+                        line.setItem(resolvedName);
+                        line.setItemStatus(FieldStatus.FOUND);
+                    }
                 }
             }
         }
+
+        String latestCustomerText = extractLatestCustomerText(turns);
+        String fallbackUnlistedColor = variantResolver.detectExplicitUnlistedColor(latestCustomerText);
+        String fallbackUnlistedSize = variantResolver.detectExplicitUnlistedSize(latestCustomerText);
+
+        boolean anyOutOfStock = Boolean.TRUE.equals(m3Extraction.getOutOfStock());
+        int totalKnown = 0;
+        boolean hasPriced = false;
+        List<ExtractionWarningResponse> warnings = m3Extraction.getWarnings() != null
+                ? new ArrayList<>(m3Extraction.getWarnings())
+                : new ArrayList<>();
+
+        for (LineOrderItemResponse line : lineItems) {
+            Product lineProduct = null;
+            if (line.getSku() != null && !line.getSku().isBlank()) {
+                if (inheritedProduct != null && line.getSku().equalsIgnoreCase(inheritedProduct.getSku())) {
+                    lineProduct = inheritedProduct;
+                } else {
+                    lineProduct = productRepository.findBySkuWithCategory(line.getSku()).orElse(inheritedProduct);
+                }
+            } else if (line.getItemStatus() != FieldStatus.OUT_OF_CATALOG) {
+                lineProduct = inheritedProduct;
+            }
+
+            if (lineProduct != null) {
+                String colorToCheck = firstNonBlank(line.getAttrColor(), line.getColorCode(), fallbackUnlistedColor);
+                String sizeToCheck = firstNonBlank(line.getAttrSize(), line.getSizeCode(), fallbackUnlistedSize);
+                CatalogVariantResolver.ResolvedVariantCheck check =
+                        variantResolver.validateSelection(lineProduct, colorToCheck, sizeToCheck);
+
+                if (!check.available()) {
+                    line.setVariantId(null);
+                    line.setVariantSku(null);
+                    if (line.getUnitPriceVnd() == null || line.getUnitPriceVnd() <= 0) {
+                        Integer fallbackPrice = variantResolver.resolveFallbackPriceFromProduct(lineProduct);
+                        line.setUnitPriceVnd(fallbackPrice != null ? fallbackPrice : inheritedPostPrice);
+                    }
+                    line.setOutOfStock(true);
+                    line.setStockWarning(check.unavailableReason());
+                    anyOutOfStock = true;
+                    addUniqueStockWarning(warnings, check.unavailableReason());
+                } else if (check.matchedVariant() != null) {
+                    ProductVariant matched = check.matchedVariant();
+                    int qtyVal = line.getQty() != null && line.getQty() > 0 ? line.getQty() : 1;
+                    int stock = matched.getStockQuantity() != null ? matched.getStockQuantity() : 0;
+                    boolean insufficient = stock <= 0 || stock < qtyVal;
+                    String warningMsg = null;
+                    if (stock <= 0) {
+                        warningMsg = "Biến thể " + matched.getVariantSku() + " hiện đã hết tồn kho (0 sản phẩm).";
+                    } else if (stock < qtyVal) {
+                        warningMsg = "Biến thể " + matched.getVariantSku() + " chỉ còn " + stock
+                                + " sản phẩm (khách đặt " + qtyVal + ").";
+                    }
+                    line.setVariantId(matched.getId());
+                    line.setVariantSku(matched.getVariantSku());
+                    line.setCurrentStock(stock);
+                    line.setUnitPriceVnd(matched.getPriceVnd());
+                    line.setOutOfStock(insufficient);
+                    line.setStockWarning(warningMsg);
+                    if (insufficient) {
+                        anyOutOfStock = true;
+                        addUniqueStockWarning(warnings, warningMsg);
+                    }
+                } else {
+                    line.setOutOfStock(false);
+                    line.setStockWarning(null);
+                    if (line.getUnitPriceVnd() == null || line.getUnitPriceVnd() <= 0) {
+                        Integer suggested = check.suggestedPriceVnd();
+                        if (suggested == null) {
+                            suggested = variantResolver.resolveFallbackPriceFromProduct(lineProduct);
+                        }
+                        line.setUnitPriceVnd(suggested != null ? suggested : inheritedPostPrice);
+                    }
+                }
+            } else if ((line.getUnitPriceVnd() == null || line.getUnitPriceVnd() <= 0) && inheritedPostPrice != null) {
+                line.setUnitPriceVnd(inheritedPostPrice);
+            }
+
+            if (line.getUnitPriceVnd() != null && line.getQty() != null && line.getQty() > 0) {
+                int lineTotal = line.getUnitPriceVnd() * line.getQty();
+                line.setLineTotalVnd(lineTotal);
+                totalKnown += lineTotal;
+                hasPriced = true;
+            }
+        }
+
         m3Extraction.setLineItems(lineItems);
+        m3Extraction.setOutOfStock(anyOutOfStock);
+        m3Extraction.setWarnings(warnings);
+        if (hasPriced) {
+            m3Extraction.setEstimatedTotalVnd(totalKnown);
+        }
+        if (anyOutOfStock && "READY".equals(m3Extraction.getOrderStatus())) {
+            m3Extraction.setOrderStatus("NEED_CONFIRM");
+        }
     }
 
-    private Product resolveInheritedPostProduct(ConversationSession session) {
+    private String extractLatestCustomerText(List<TurnInputRequest> turns) {
+        if (turns == null || turns.isEmpty()) {
+            return null;
+        }
+        for (int i = turns.size() - 1; i >= 0; i--) {
+            TurnInputRequest turn = turns.get(i);
+            if (turn != null && turn.getText() != null && !turn.getText().isBlank()
+                    && (turn.getSender() == null || "CUSTOMER".equalsIgnoreCase(turn.getSender().trim()))) {
+                return turn.getText();
+            }
+        }
+        return null;
+    }
+
+    private Integer parseIntegerField(FieldResultResponse field) {
+        if (field == null) {
+            return null;
+        }
+        if (field.getNormalizedValue() instanceof Number n) {
+            return n.intValue();
+        }
+        if (field.getValue() != null) {
+            String digits = field.getValue().replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) {
+                try {
+                    return Integer.parseInt(digits);
+                } catch (NumberFormatException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v.trim();
+            }
+        }
+        return null;
+    }
+
+    private void addUniqueStockWarning(List<ExtractionWarningResponse> warnings, String message) {
+        if (message == null || message.isBlank()) {
+            return;
+        }
+        boolean exists = warnings.stream()
+                .anyMatch(w -> "STOCK".equals(w.getField()) && message.equals(w.getMessage()));
+        if (!exists) {
+            warnings.add(ExtractionWarningResponse.builder()
+                    .field("STOCK")
+                    .level("ERROR")
+                    .status(FieldStatus.AMBIGUOUS)
+                    .message(message)
+                    .build());
+        }
+    }
+
+    private SalePost resolveInheritedPost(ConversationSession session) {
         String threadId = session.getExternalThreadId();
         if (threadId == null || threadId.isBlank()) {
             return null;
@@ -758,13 +1003,11 @@ public class ConversationServiceImpl implements ConversationService {
             String commentId = threadId.substring("POST-CMT-".length());
             return postCommentRepository.findWithDetailsById(commentId)
                     .map(PostComment::getSalePost)
-                    .map(SalePost::getProduct)
                     .orElse(null);
         }
         if (threadId.startsWith("SHOP-DIRECT-") && threadId.length() >= 48) {
             String postId = threadId.substring("SHOP-DIRECT-".length(), "SHOP-DIRECT-".length() + 36);
             return salePostRepository.findByIdWithProduct(postId)
-                    .map(SalePost::getProduct)
                     .orElse(null);
         }
         return null;
@@ -772,7 +1015,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     private DraftOrderItem resolveLinkedOrderFirstItem(ConversationSession session) {
         DraftOrder order = session.getLinkedDraftOrder();
-        if (order == null || order.getItems() == null || order.getItems().isEmpty()) {
+        if (order == null || isTerminalOrder(order) || order.getItems() == null || order.getItems().isEmpty()) {
             return null;
         }
         return order.getItems().stream()
@@ -795,7 +1038,7 @@ public class ConversationServiceImpl implements ConversationService {
             String commentId,
             String threadToken) {
         List<ShopInboxSessionResponse.ShopInboxMessageItem> messages = messageRepository
-                .findByConversation_IdOrderBySentAtAsc(session.getId())
+                .findByConversation_IdOrderByOrderRoundAscSentAtAsc(session.getId())
                 .stream()
                 .map(msg -> ShopInboxSessionResponse.ShopInboxMessageItem.builder()
                         .id(msg.getId())
@@ -915,6 +1158,7 @@ public class ConversationServiceImpl implements ConversationService {
                 .aiLastIntent(session.getAiLastIntent())
                 .aiSuggestedReply(session.getAiSuggestedReply())
                 .lastExtractedJson(session.getLastExtractedJson())
+                .currentOrderRound(resolveActiveRound(session))
                 .lastMessageAt(session.getLastMessageAt())
                 .messages(messages)
                 .build();
@@ -929,8 +1173,60 @@ public class ConversationServiceImpl implements ConversationService {
                 .intent(msg.getIntent())
                 .externalMessageId(msg.getExternalMessageId())
                 .isAiSuggested(msg.getIsAiSuggested())
+                .orderRound(msg.getOrderRound() != null ? msg.getOrderRound() : 1)
                 .sentAt(msg.getSentAt())
                 .build();
+    }
+
+    private int resolveActiveRound(ConversationSession session) {
+        return session != null && session.getCurrentOrderRound() != null && session.getCurrentOrderRound() > 0
+                ? session.getCurrentOrderRound()
+                : 1;
+    }
+
+    private boolean isTerminalOrder(DraftOrder order) {
+        if (order == null || order.getStatus() == null) {
+            return false;
+        }
+        return order.getStatus() == OrderStatus.CONFIRMED
+                || order.getStatus() == OrderStatus.REJECTED
+                || order.getStatus() == OrderStatus.CANCELLED;
+    }
+
+    private void advanceOrderRoundForReopenedThread(ConversationSession session, LocalDateTime now) {
+        int nextRound = resolveActiveRound(session) + 1;
+        DraftOrder previousOrder = session.getLinkedDraftOrder();
+        String dividerText;
+        if (previousOrder != null) {
+            String statusText = switch (previousOrder.getStatus()) {
+                case CONFIRMED -> "Đã chốt đơn";
+                case CANCELLED -> "Đã hủy đơn";
+                case REJECTED -> "Đã từ chối";
+                case PENDING_REVIEW -> "Trước đó";
+            };
+            dividerText = String.format("Đơn #%s (%s) đã kết thúc — bắt đầu lượt tư vấn / đơn hàng mới.",
+                    previousOrder.getOrderCode(), statusText);
+        } else {
+            dividerText = "Bắt đầu lượt tư vấn / đơn hàng mới.";
+        }
+
+        session.setCurrentOrderRound(nextRound);
+        session.setLinkedDraftOrder(null);
+        session.setAiSummary(null);
+        session.setAiLastIntent(null);
+        session.setAiSuggestedReply(null);
+        session.setLastExtractedJson(null);
+        conversationRepository.save(session);
+
+        messageRepository.save(ConversationMessage.builder()
+                .conversation(session)
+                .senderType(MessageSenderType.SYSTEM)
+                .senderName("Hệ thống VOIE")
+                .messageText(dividerText)
+                .isAiSuggested(false)
+                .orderRound(nextRound)
+                .sentAt(now.minusNanos(100000))
+                .build());
     }
 
     private String truncate(String value, int maxLen) {

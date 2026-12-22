@@ -118,6 +118,13 @@ public class HybridOrderExtractor {
             "(?<![\\p{L}\\p{N}])(giao|ship)(?=\\s)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
+    private static final Pattern WEAK_ADDR_BEFORE_BLOCKER = Pattern.compile(
+            "(?:phi|phí|tien|tiền|gia|giá|mien|miễn)\\s+$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+    private static final Pattern WEAK_ADDR_AFTER_BLOCKER = Pattern.compile(
+            "^(?:cho|em|e|minh|mk|anh|a|chi|c|giup|dum|ho|the\\s+nao|sao|bao\\s+nhieu|bn|bnh|may|nhieu|khong|ko|k|duoc|dc|nhanh|lau|cod|mat|cham)\\b"
+    );
     private static final Pattern ADDR_STRUCT_START_PATTERN = Pattern.compile(
             "(?<![\\p{L}\\p{N}])((?:số\\s+|so\\s+|sn\\s+)?\\d{1,5}(?:/\\d{1,4})*[a-z]?\\s+[\\p{L}]{2,}|ngõ\\s+\\d+|ngo\\s+\\d+|hẻm\\s+\\d+|hem\\s+\\d+|đường\\s+[\\p{L}]+|duong\\s+[\\p{L}]+)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
@@ -164,6 +171,7 @@ public class HybridOrderExtractor {
     private final LlmAssistantService llmAssistantService;
     private final VietnameseTextNormalizer normalizer;
     private final CatalogLexiconMatcher catalogMatcher;
+    private final CatalogVariantResolver variantResolver;
     private final ProductVariantRepository variantRepository;
 
     public record VariantSlice(
@@ -227,8 +235,10 @@ public class HybridOrderExtractor {
         // 2. Catalog Lexicon & Fuzzy Matching: ITEM & ATTR_COLOR
         List<CatalogLexiconMatcher.CatalogMatch> catalogMatches = catalogMatcher.findMatches(
                 normText, normTokens, snapshot, expectedSlotFromStaff);
+        boolean hasColorMatch = false;
         for (CatalogLexiconMatcher.CatalogMatch match : catalogMatches) {
             if (match.label() == EntityLabel.ATTR_COLOR) {
+                hasColorMatch = true;
                 int adjStart = match.start();
                 String adjText = match.text();
                 String lowerText = TextUtils.toNfc(adjText).toLowerCase(Locale.ROOT);
@@ -268,6 +278,24 @@ public class HybridOrderExtractor {
                         match.exactMatch() ? 2 : 3
                 ));
             }
+        }
+
+        if (!hasColorMatch) {
+            variantResolver.findExplicitUnlistedColorSpan(normText).ifPresent(unlisted ->
+                    candidates.add(new Candidate(
+                            EntityLabel.ATTR_COLOR,
+                            unlisted.start(),
+                            unlisted.end(),
+                            unlisted.text(),
+                            null,
+                            FieldStatus.AMBIGUOUS,
+                            "Màu \"" + unlisted.text() + "\" không có trong bảng màu chuẩn của shop",
+                            null,
+                            null,
+                            0.90,
+                            3
+                    ))
+            );
         }
 
         // Resolve structural + catalog spans first so QTY/NAME/ADDR don't collide with phones/prices/items
@@ -387,7 +415,7 @@ public class HybridOrderExtractor {
         Boolean outOfStock = null;
         String stockWarning = null;
 
-        if (sku != null && colorCode != null && sizeCode != null && itemStatus == FieldStatus.FOUND) {
+        if (sku != null && itemStatus == FieldStatus.FOUND) {
             Product product = snapshot.activeProducts().stream()
                     .filter(p -> sku.equalsIgnoreCase(p.getSku()))
                     .findFirst()
@@ -396,35 +424,46 @@ public class HybridOrderExtractor {
             if (product != null) {
                 List<ProductVariant> variants = snapshot.variantsByProductId()
                         .getOrDefault(product.getId(), variantRepository.findByProduct_IdOrderByVariantSkuAsc(product.getId()));
-                ProductVariant matched = variants.stream()
-                        .filter(v -> colorCode.equalsIgnoreCase(v.getColorCode()) && sizeCode.equalsIgnoreCase(v.getSizeCode()))
-                        .findFirst()
-                        .orElse(null);
+                CatalogVariantResolver.ResolvedVariantCheck variantCheck = variantResolver.validateSelectionAgainstVariants(
+                        product,
+                        variants,
+                        colorCode != null ? colorCode : colorDisplay,
+                        sizeCode != null ? sizeCode : sizeDisplay
+                );
+                ProductVariant matched = variantCheck.matchedVariant();
                 if (matched != null) {
                     variantId = matched.getId();
                     variantSku = matched.getVariantSku();
                     unitPrice = matched.getPriceVnd();
                     currentStock = matched.getStockQuantity();
+                } else if (variantCheck.available()) {
+                    unitPrice = variantCheck.suggestedPriceVnd();
+                } else {
+                    unitPrice = variantResolver.resolveFallbackPriceFromVariants(variants);
+                }
+
+                if (!variantCheck.available()) {
+                    outOfStock = true;
+                    stockWarning = variantCheck.unavailableReason();
+                } else if (matched != null) {
                     int requested = qty != null && qty > 0 ? qty : 1;
-                    boolean inactive = !Boolean.TRUE.equals(matched.getActive());
                     boolean insufficient = matched.getStockQuantity() <= 0 || matched.getStockQuantity() < requested;
-                    outOfStock = inactive || insufficient;
-                    if (inactive) {
-                        stockWarning = "Biến thể " + variantSku + " hiện đang tạm ngưng bán.";
-                    } else if (matched.getStockQuantity() <= 0) {
+                    outOfStock = insufficient;
+                    if (matched.getStockQuantity() <= 0) {
                         stockWarning = "Biến thể " + variantSku + " hiện đã hết tồn kho (0 sản phẩm).";
                     } else if (matched.getStockQuantity() < requested) {
                         stockWarning = "Biến thể " + variantSku + " chỉ còn " + matched.getStockQuantity()
                                 + " sản phẩm (khách đặt " + requested + ").";
                     }
-                    if (stockWarning != null && warningsOut != null) {
-                        warningsOut.add(ExtractionWarningResponse.builder()
-                                .field("STOCK")
-                                .level("ERROR")
-                                .status(FieldStatus.AMBIGUOUS)
-                                .message(stockWarning)
-                                .build());
-                    }
+                }
+
+                if (stockWarning != null && warningsOut != null) {
+                    warningsOut.add(ExtractionWarningResponse.builder()
+                            .field("STOCK")
+                            .level("ERROR")
+                            .status(FieldStatus.AMBIGUOUS)
+                            .message(stockWarning)
+                            .build());
                 }
             }
         }
@@ -758,8 +797,11 @@ public class HybridOrderExtractor {
                 return new SizeResolution(size.getCode(), FieldStatus.FOUND, null);
             }
         }
-        if (Set.of("S", "M", "L", "XL", "XS").contains(upper)) {
-            return new SizeResolution("XS".equals(upper) ? "S" : upper, FieldStatus.FOUND, null);
+        if (Set.of("S", "M", "L", "XL").contains(upper)) {
+            return new SizeResolution(upper, FieldStatus.FOUND, null);
+        }
+        if ("XS".equals(upper)) {
+            return new SizeResolution("XS", FieldStatus.AMBIGUOUS, "Size XS không nằm trong bảng size chuẩn của shop");
         }
         return new SizeResolution("AMBIGUOUS_SIZE", FieldStatus.AMBIGUOUS, "Chưa xác định được size chuẩn trong Catalog");
     }
@@ -926,13 +968,16 @@ public class HybridOrderExtractor {
             }
         }
 
-        // 2. Weak cue ("giao ...", "ship ...") only when NOT immediately followed by item/qty/pronoun request
+        // 2. Weak cue ("giao ...", "ship ...") only when NOT a shipping fee/time question or item/pronoun request
         Matcher weakCue = WEAK_ADDR_CUE_PATTERN.matcher(text);
         while (weakCue.find()) {
+            String beforeCue = TextUtils.normalizeLookup(text.substring(Math.max(0, weakCue.start() - 16), weakCue.start()));
+            if (WEAK_ADDR_BEFORE_BLOCKER.matcher(beforeCue + " ").find()) {
+                continue;
+            }
             int addrStart = skipSeparators(text, weakCue.end());
-            String afterCue = TextUtils.normalizeLookup(text.substring(addrStart, Math.min(text.length(), addrStart + 18)));
-            if (afterCue.startsWith("cho ") || afterCue.startsWith("em ") || afterCue.startsWith("minh ")
-                    || afterCue.startsWith("anh ") || afterCue.startsWith("chi ")) {
+            String afterCue = TextUtils.normalizeLookup(text.substring(addrStart, Math.min(text.length(), addrStart + 28)));
+            if (WEAK_ADDR_AFTER_BLOCKER.matcher(afterCue).find()) {
                 continue;
             }
             int addrEnd = findAddressEnd(text, addrStart, occupied);

@@ -143,15 +143,14 @@ public class CatalogLexiconMatcher {
         Map<String, List<Product>> asciiPhraseToProducts = new LinkedHashMap<>();
 
         for (Product product : activeProducts) {
-            Set<String> rawPhrases = new LinkedHashSet<>();
-            rawPhrases.add(product.getSku());
-            rawPhrases.add(product.getName());
-            rawPhrases.addAll(catalogMapper.parseAliases(product.getAliasesJson()));
-            for (String raw : rawPhrases) {
-                String ascii = TextUtils.normalizeLookup(raw);
-                if (!ascii.isEmpty()) {
-                    asciiPhraseToProducts.computeIfAbsent(ascii, k -> new ArrayList<>()).add(product);
-                }
+            Set<String> asciiPhrasesForProduct = new LinkedHashSet<>();
+            addNormalizedPhrase(asciiPhrasesForProduct, product.getSku());
+            addNormalizedPhrase(asciiPhrasesForProduct, product.getName());
+            for (String alias : catalogMapper.parseAliases(product.getAliasesJson())) {
+                addNormalizedPhrase(asciiPhrasesForProduct, alias);
+            }
+            for (String ascii : asciiPhrasesForProduct) {
+                asciiPhraseToProducts.computeIfAbsent(ascii, k -> new ArrayList<>()).add(product);
             }
         }
 
@@ -486,6 +485,27 @@ public class CatalogLexiconMatcher {
             }
         }
 
+        // Guard Vietnamese particles/pronouns vs 1-word OUT_OF_CATALOG items ("vậy" vs "váy", "tui" vs "túi", "vô/vỏ" vs "vớ", "tắt" vs "tất")
+        if (entry.outOfCatalog()) {
+            if ("vay".equals(windowAscii)
+                    && ("vậy".equals(rawNfcLower) || "vầy".equals(rawNfcLower) || "vây".equals(rawNfcLower)
+                    || Set.of("gi", "the", "sao", "nhu").contains(prevAscii)
+                    || Set.of("shop", "ad", "ban", "a", "nha", "nhe").contains(nextAscii))) {
+                return true;
+            }
+            if ("tui".equals(windowAscii) && "tui".equals(rawNfcLower)
+                    && (Set.of("cho", "giup", "ho", "dum", "gui").contains(prevAscii)
+                    || Set.of("lay", "dat", "mua", "xem", "hoi", "mac", "cao", "nang").contains(nextAscii))) {
+                return true;
+            }
+            if ("vo".equals(windowAscii) && !"vớ".equals(rawNfcLower) && !"vo".equals(rawNfcLower)) {
+                return true;
+            }
+            if ("tat".equals(windowAscii) && !"tất".equals(rawNfcLower) && !"tat".equals(rawNfcLower)) {
+                return true;
+            }
+        }
+
         // Guard "bộ" ("1 bộ") or "lễ"/"hàng" false positive
         if ("be".equals(windowAscii) && ("em".equals(nextAscii) || "bé".equals(rawNfcLower))) {
             return true;
@@ -511,6 +531,13 @@ public class CatalogLexiconMatcher {
             sb.append(TYPO_ALIAS_HINTS.getOrDefault(tok, tok));
         }
         return sb.toString();
+    }
+
+    private void addNormalizedPhrase(Set<String> out, String raw) {
+        String ascii = TextUtils.normalizeLookup(raw);
+        if (!ascii.isEmpty()) {
+            out.add(ascii);
+        }
     }
 
     private int countWords(String phrase) {

@@ -74,4 +74,8 @@ public class ConversationSession extends BaseEntity {
 
     @Column(name = "last_extracted_json", length = 4000)
     private String lastExtractedJson;
+
+    @Column(name = "current_order_round", nullable = false)
+    @Builder.Default
+    private Integer currentOrderRound = 1;
 }
