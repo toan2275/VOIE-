@@ -39,6 +39,7 @@ import com.example.voie.entity.enums.PostPlatform;
 import com.example.voie.exception.BadRequestException;
 import com.example.voie.exception.ErrorCode;
 import com.example.voie.exception.NotFoundException;
+import com.example.voie.mapper.ConversationMapper;
 import com.example.voie.nlp.CatalogVariantResolver;
 import com.example.voie.repository.CatalogColorRepository;
 import com.example.voie.repository.ConversationMessageRepository;
@@ -92,6 +93,7 @@ public class ConversationServiceImpl implements ConversationService {
     private final CatalogVariantResolver variantResolver;
     private final ExtractionService extractionService;
     private final LlmAssistantService llmAssistantService;
+    private final ConversationMapper conversationMapper;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -1127,70 +1129,25 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private ConversationStatus mapConversationStatusForOrder(DraftOrder order) {
-        if (order == null || order.getStatus() == null) {
-            return ConversationStatus.IN_PROGRESS;
-        }
-        return switch (order.getStatus()) {
-            case PENDING_REVIEW -> ConversationStatus.CONVERTED_TO_ORDER;
-            case CONFIRMED, REJECTED -> ConversationStatus.CLOSED;
-            case CANCELLED -> ConversationStatus.IN_PROGRESS;
-        };
+        return conversationMapper.mapConversationStatusForOrder(order);
     }
 
     private ConversationSessionResponse toSessionResponse(
             ConversationSession session,
             List<ConversationMessageResponse> messages) {
-        DraftOrder linkedOrder = session.getLinkedDraftOrder();
-        return ConversationSessionResponse.builder()
-                .id(session.getId())
-                .channel(session.getChannel())
-                .externalThreadId(session.getExternalThreadId())
-                .customerId(session.getCustomer() != null ? session.getCustomer().getId() : null)
-                .customerName(session.getCustomerName())
-                .status(session.getStatus())
-                .assignedTo(session.getAssignedTo())
-                .linkedDraftOrderId(linkedOrder != null ? linkedOrder.getId() : null)
-                .linkedDraftOrderCode(linkedOrder != null ? linkedOrder.getOrderCode() : null)
-                .linkedDraftOrderStatus(linkedOrder != null ? linkedOrder.getStatus() : null)
-                .unreadCount(session.getUnreadCount())
-                .lastMessagePreview(session.getLastMessagePreview())
-                .aiSummary(session.getAiSummary())
-                .aiLastIntent(session.getAiLastIntent())
-                .aiSuggestedReply(session.getAiSuggestedReply())
-                .lastExtractedJson(session.getLastExtractedJson())
-                .currentOrderRound(resolveActiveRound(session))
-                .lastMessageAt(session.getLastMessageAt())
-                .messages(messages)
-                .build();
+        return conversationMapper.toSessionResponse(session, messages);
     }
 
     private ConversationMessageResponse toMessageResponse(ConversationMessage msg) {
-        return ConversationMessageResponse.builder()
-                .id(msg.getId())
-                .senderType(msg.getSenderType())
-                .senderName(msg.getSenderName())
-                .messageText(msg.getMessageText())
-                .intent(msg.getIntent())
-                .externalMessageId(msg.getExternalMessageId())
-                .isAiSuggested(msg.getIsAiSuggested())
-                .orderRound(msg.getOrderRound() != null ? msg.getOrderRound() : 1)
-                .sentAt(msg.getSentAt())
-                .build();
+        return conversationMapper.toMessageResponse(msg);
     }
 
     private int resolveActiveRound(ConversationSession session) {
-        return session != null && session.getCurrentOrderRound() != null && session.getCurrentOrderRound() > 0
-                ? session.getCurrentOrderRound()
-                : 1;
+        return conversationMapper.resolveActiveRound(session);
     }
 
     private boolean isTerminalOrder(DraftOrder order) {
-        if (order == null || order.getStatus() == null) {
-            return false;
-        }
-        return order.getStatus() == OrderStatus.CONFIRMED
-                || order.getStatus() == OrderStatus.REJECTED
-                || order.getStatus() == OrderStatus.CANCELLED;
+        return conversationMapper.isTerminalOrder(order);
     }
 
     private void advanceOrderRoundForReopenedThread(ConversationSession session, LocalDateTime now) {

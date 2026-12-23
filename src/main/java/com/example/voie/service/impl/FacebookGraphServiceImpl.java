@@ -8,6 +8,7 @@ import com.example.voie.exception.UnauthorizedException;
 import com.example.voie.repository.ChannelConfigRepository;
 import com.example.voie.service.FacebookGraphService;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,11 +20,13 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,8 +38,22 @@ public class FacebookGraphServiceImpl implements FacebookGraphService {
 
     private static final String HMAC_SHA256 = "HmacSHA256";
     private static final String SHA256_PREFIX = "sha256=";
+    private static final int MIN_TIMEOUT_MS = 1000;
+    private static final int MAX_ATTACHED_IMAGES = 6;
+    private static final int MAX_PAGE_POSTS_LIMIT = 50;
+    private static final int MAX_POST_COMMENTS_LIMIT = 100;
+    private static final int MAX_POST_TITLE_LENGTH = 140;
+
+    private static final int GRAPH_ERR_INVALID_TOKEN = 190;
+    private static final int GRAPH_ERR_PERMISSION_DENIED = 200;
+    private static final int GRAPH_ERR_APP_PERMISSION_DENIED = 10;
+    private static final int GRAPH_ERR_INVALID_PARAM = 100;
+    private static final int GRAPH_ERR_RATE_LIMIT_APP = 4;
+    private static final int GRAPH_ERR_RATE_LIMIT_USER = 17;
+    private static final int GRAPH_ERR_RATE_LIMIT_PAGE = 32;
 
     private final ChannelConfigRepository channelConfigRepository;
+    private final ObjectMapper objectMapper;
     private final WebClient.Builder webClientBuilder;
 
     @Value("${app.facebook.verify-token:}")
@@ -101,12 +118,9 @@ public class FacebookGraphServiceImpl implements FacebookGraphService {
                     HMAC_SHA256
             );
             mac.init(secretKey);
-            byte[] hmacBytes = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
-            String expectedHex = toLowerHex(hmacBytes);
+            String expectedHex = toLowerHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
 
-            if (!MessageDigest.isEqual(
-                    expectedHex.getBytes(StandardCharsets.UTF_8),
-                    providedHex.getBytes(StandardCharsets.UTF_8))) {
+            if (!constantTimeEquals(expectedHex, providedHex)) {
                 throw new UnauthorizedException(ErrorCode.FB_001);
             }
         } catch (UnauthorizedException ex) {
@@ -149,130 +163,212 @@ public class FacebookGraphServiceImpl implements FacebookGraphService {
             throw new IllegalStateException("Chưa cấu hình Facebook Page Access Token để gửi phản hồi.");
         }
 
-        String endpoint = buildEndpoint(externalCommentId.trim() + "/comments");
-
-        try {
-            JsonNode response = webClientBuilder.build()
-                    .post()
-                    .uri(endpoint)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue(Map.of("message", message))
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block(Duration.ofMillis(Math.max(timeoutMs, 1000)));
-
-            String replyId = response != null ? response.path("id").asText(null) : null;
-            if (!isNonBlank(replyId)) {
-                throw new IllegalStateException("Facebook Graph API không trả về mã bình luận phản hồi.");
-            }
-            return replyId.trim();
-        } catch (WebClientResponseException ex) {
-            throw new IllegalStateException(formatGraphError(ex), ex);
-        } catch (Exception ex) {
-            throw new IllegalStateException(ex.getMessage(), ex);
+        JsonNode response = postGraph(externalCommentId.trim() + "/comments", token, Map.of("message", message));
+        String replyId = textOrNull(response, "id");
+        if (!isNonBlank(replyId)) {
+            throw new IllegalStateException("Facebook Graph API không trả về mã bình luận phản hồi.");
         }
+        return replyId.trim();
     }
 
     @Override
     public String publishPagePost(String pageId, String accessToken, String message) {
-        if (!isNonBlank(pageId) || !isNonBlank(accessToken)) {
-            throw new IllegalStateException("Thiếu Page ID hoặc Page Access Token.");
-        }
+        return publishPagePost(pageId, accessToken, message, Collections.emptyList());
+    }
+
+    @Override
+    public String publishPagePost(String pageId, String accessToken, String message, List<String> imageUrls) {
+        requireCredentials(pageId, accessToken, "Thiếu Page ID hoặc Page Access Token.");
         if (!isNonBlank(message)) {
             throw new IllegalStateException("Nội dung bài viết đăng lên Facebook không được để trống.");
         }
-        String endpoint = buildEndpoint(pageId.trim() + "/feed");
 
-        try {
-            JsonNode response = webClientBuilder.build()
-                    .post()
-                    .uri(endpoint)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken.trim())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue(Map.of("message", message.trim()))
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block(Duration.ofMillis(Math.max(timeoutMs, 1000)));
+        String cleanPageId = pageId.trim();
+        String cleanToken = accessToken.trim();
+        String cleanMessage = message.trim();
+        List<String> validImages = filterPublicImageUrls(imageUrls);
 
-            String postId = response != null ? response.path("id").asText(null) : null;
-            if (!isNonBlank(postId)) {
-                throw new IllegalStateException("Facebook Graph API không trả về ID bài viết mới.");
+        if (validImages.size() == 1) {
+            String singlePhotoPostId = tryPublishSinglePhotoPost(cleanPageId, cleanToken, cleanMessage, validImages.get(0));
+            if (isNonBlank(singlePhotoPostId)) {
+                return singlePhotoPostId;
             }
-            return postId.trim();
-        } catch (WebClientResponseException ex) {
-            throw new IllegalStateException(formatGraphError(ex), ex);
-        } catch (Exception ex) {
-            throw new IllegalStateException(ex.getMessage(), ex);
+        } else if (validImages.size() > 1) {
+            List<String> mediaIds = uploadUnpublishedPhotos(cleanPageId, cleanToken, validImages);
+            if (!mediaIds.isEmpty()) {
+                return publishFeedWithAttachedMedia(cleanPageId, cleanToken, cleanMessage, mediaIds);
+            }
         }
+
+        return publishFeedWithAttachedMedia(cleanPageId, cleanToken, cleanMessage, Collections.emptyList());
     }
 
     @Override
     public String verifyPageAccessToken(String pageId, String accessToken) {
-        if (!isNonBlank(pageId) || !isNonBlank(accessToken)) {
-            throw new IllegalStateException("Thiếu Page ID hoặc Page Access Token.");
-        }
-        String endpoint = buildEndpoint(pageId.trim() + "?fields=id,name");
+        requireCredentials(pageId, accessToken, "Thiếu Page ID hoặc Page Access Token.");
+        JsonNode response = getGraph(pageId.trim() + "?fields=id,name", accessToken.trim());
 
-        try {
-            JsonNode response = webClientBuilder.build()
-                    .get()
-                    .uri(endpoint)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken.trim())
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block(Duration.ofMillis(Math.max(timeoutMs, 1000)));
-
-            String verifiedId = response != null ? response.path("id").asText(null) : null;
-            if (!isNonBlank(verifiedId)) {
-                throw new IllegalStateException("Facebook Graph API không xác nhận được Fanpage.");
-            }
-            String verifiedName = response.path("name").asText(null);
-            return isNonBlank(verifiedName) ? verifiedName.trim() : verifiedId.trim();
-        } catch (WebClientResponseException ex) {
-            throw new IllegalStateException(formatGraphError(ex), ex);
-        } catch (Exception ex) {
-            throw new IllegalStateException(ex.getMessage(), ex);
+        String verifiedId = textOrNull(response, "id");
+        if (!isNonBlank(verifiedId)) {
+            throw new IllegalStateException("Facebook Graph API không xác nhận được Fanpage.");
         }
+        String verifiedName = textOrNull(response, "name");
+        return isNonBlank(verifiedName) ? verifiedName.trim() : verifiedId.trim();
     }
 
     @Override
     public List<GraphPagePost> fetchPagePosts(String pageId, String accessToken, int limit) {
-        if (!isNonBlank(pageId) || !isNonBlank(accessToken)) {
-            throw new IllegalStateException("Thiếu Page ID hoặc Page Access Token.");
-        }
-        String endpoint = buildEndpoint(pageId.trim() + "/posts?fields=id,message,story&limit="
-                + Math.max(1, Math.min(limit, 50)));
+        requireCredentials(pageId, accessToken, "Thiếu Page ID hoặc Page Access Token.");
+        int boundedLimit = Math.max(1, Math.min(limit, MAX_PAGE_POSTS_LIMIT));
+        JsonNode response = getGraph(
+                pageId.trim() + "/posts?fields=id,message,story&limit=" + boundedLimit,
+                accessToken.trim()
+        );
 
+        JsonNode data = response != null ? response.path("data") : null;
+        if (data == null || !data.isArray()) {
+            return Collections.emptyList();
+        }
+
+        List<GraphPagePost> posts = new ArrayList<>();
+        for (JsonNode node : data) {
+            String postId = textOrNull(node, "id");
+            String body = textOrNull(node, "message");
+            if (!isNonBlank(body)) {
+                body = textOrNull(node, "story");
+            }
+            if (!isNonBlank(postId) || !isNonBlank(body)) {
+                continue;
+            }
+            posts.add(new GraphPagePost(postId.trim(), extractPostTitle(body), body.trim()));
+        }
+        return posts;
+    }
+
+    @Override
+    public List<GraphPostComment> fetchPostComments(String externalPostId, String accessToken, int limit) {
+        requireCredentials(externalPostId, accessToken, "Thiếu Post ID hoặc Page Access Token.");
+        int boundedLimit = Math.max(1, Math.min(limit, MAX_POST_COMMENTS_LIMIT));
+        JsonNode response = getGraph(
+                externalPostId.trim() + "/comments?fields=id,message,from,parent%7Bid%7D&limit=" + boundedLimit,
+                accessToken.trim()
+        );
+
+        JsonNode data = response != null ? response.path("data") : null;
+        if (data == null || !data.isArray()) {
+            return Collections.emptyList();
+        }
+
+        List<GraphPostComment> comments = new ArrayList<>();
+        for (JsonNode node : data) {
+            String cmtId = textOrNull(node, "id");
+            String message = textOrNull(node, "message");
+            if (!isNonBlank(cmtId) || !isNonBlank(message)) {
+                continue;
+            }
+            JsonNode fromNode = node.path("from");
+            String authorId = textOrNull(fromNode, "id");
+            String authorName = textOrNull(fromNode, "name");
+            String parentId = textOrNull(node.path("parent"), "id");
+            comments.add(new GraphPostComment(
+                    cmtId.trim(),
+                    isNonBlank(parentId) ? parentId.trim() : null,
+                    isNonBlank(authorId) ? authorId.trim() : null,
+                    isNonBlank(authorName) ? authorName.trim() : "Khách Facebook",
+                    message.trim()
+            ));
+        }
+        return comments;
+    }
+
+    private List<String> filterPublicImageUrls(List<String> imageUrls) {
+        if (imageUrls == null || imageUrls.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> valid = new ArrayList<>();
+        for (String raw : imageUrls) {
+            if (!isNonBlank(raw)) {
+                continue;
+            }
+            String trimmed = raw.trim();
+            String lower = trimmed.toLowerCase(Locale.ROOT);
+            if ((lower.startsWith("https://") || lower.startsWith("http://"))
+                    && !lower.contains("localhost")
+                    && !lower.contains("127.0.0.1")) {
+                valid.add(trimmed);
+                if (valid.size() >= MAX_ATTACHED_IMAGES) {
+                    break;
+                }
+            }
+        }
+        return valid;
+    }
+
+    private String tryPublishSinglePhotoPost(String pageId, String accessToken, String caption, String imageUrl) {
         try {
-            JsonNode response = webClientBuilder.build()
+            JsonNode response = postGraph(
+                    pageId + "/photos",
+                    accessToken,
+                    Map.of("url", imageUrl, "caption", caption)
+            );
+            String postId = textOrNull(response, "post_id");
+            if (!isNonBlank(postId)) {
+                postId = textOrNull(response, "id");
+            }
+            return isNonBlank(postId) ? postId.trim() : null;
+        } catch (Exception ex) {
+            log.warn("Không đính kèm được ảnh đơn lên Facebook ({}), chuyển sang đăng bài chữ: {}", imageUrl, ex.getMessage());
+            return null;
+        }
+    }
+
+    private List<String> uploadUnpublishedPhotos(String pageId, String accessToken, List<String> imageUrls) {
+        List<String> mediaIds = new ArrayList<>();
+        for (String imageUrl : imageUrls) {
+            try {
+                JsonNode response = postGraph(
+                        pageId + "/photos",
+                        accessToken,
+                        Map.of("url", imageUrl, "published", false)
+                );
+                String mediaId = textOrNull(response, "id");
+                if (isNonBlank(mediaId)) {
+                    mediaIds.add(mediaId.trim());
+                }
+            } catch (Exception ex) {
+                log.warn("Bỏ qua ảnh không tải lên Facebook được ({}): {}", imageUrl, ex.getMessage());
+            }
+        }
+        return mediaIds;
+    }
+
+    private String publishFeedWithAttachedMedia(String pageId, String accessToken, String message, List<String> mediaIds) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", message);
+        if (mediaIds != null && !mediaIds.isEmpty()) {
+            List<Map<String, String>> attached = mediaIds.stream()
+                    .map(id -> Map.of("media_fbid", id))
+                    .toList();
+            body.put("attached_media", attached);
+        }
+
+        JsonNode response = postGraph(pageId + "/feed", accessToken, body);
+        String postId = textOrNull(response, "id");
+        if (!isNonBlank(postId)) {
+            throw new IllegalStateException("Facebook Graph API không trả về ID bài viết mới.");
+        }
+        return postId.trim();
+    }
+
+    private JsonNode getGraph(String path, String accessToken) {
+        try {
+            return webClientBuilder.build()
                     .get()
-                    .uri(endpoint)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken.trim())
+                    .uri(URI.create(buildEndpoint(path)))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
                     .retrieve()
                     .bodyToMono(JsonNode.class)
-                    .block(Duration.ofMillis(Math.max(timeoutMs, 1000)));
-
-            JsonNode data = response != null ? response.path("data") : null;
-            if (data == null || !data.isArray()) {
-                return Collections.emptyList();
-            }
-
-            List<GraphPagePost> posts = new ArrayList<>();
-            for (JsonNode node : data) {
-                String postId = node.path("id").asText(null);
-                String body = node.path("message").asText(null);
-                if (!isNonBlank(body)) {
-                    body = node.path("story").asText(null);
-                }
-                if (!isNonBlank(postId) || !isNonBlank(body)) {
-                    continue;
-                }
-                String firstLine = body.trim().split("\\R")[0].trim();
-                String title = firstLine.length() > 140 ? firstLine.substring(0, 140) : firstLine;
-                posts.add(new GraphPagePost(postId.trim(), title, body.trim()));
-            }
-            return posts;
+                    .block(requestTimeout());
         } catch (WebClientResponseException ex) {
             throw new IllegalStateException(formatGraphError(ex), ex);
         } catch (Exception ex) {
@@ -280,53 +376,26 @@ public class FacebookGraphServiceImpl implements FacebookGraphService {
         }
     }
 
-    @Override
-    public List<GraphPostComment> fetchPostComments(String externalPostId, String accessToken, int limit) {
-        if (!isNonBlank(externalPostId) || !isNonBlank(accessToken)) {
-            throw new IllegalStateException("Thiếu Post ID hoặc Page Access Token.");
-        }
-        String endpoint = buildEndpoint(externalPostId.trim() + "/comments?fields=id,message,from,parent{id}&limit="
-                + Math.max(1, Math.min(limit, 100)));
-
+    private JsonNode postGraph(String path, String accessToken, Object body) {
         try {
-            JsonNode response = webClientBuilder.build()
-                    .get()
-                    .uri(endpoint)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken.trim())
+            return webClientBuilder.build()
+                    .post()
+                    .uri(URI.create(buildEndpoint(path)))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(body)
                     .retrieve()
                     .bodyToMono(JsonNode.class)
-                    .block(Duration.ofMillis(Math.max(timeoutMs, 1000)));
-
-            JsonNode data = response != null ? response.path("data") : null;
-            if (data == null || !data.isArray()) {
-                return Collections.emptyList();
-            }
-
-            List<GraphPostComment> comments = new ArrayList<>();
-            for (JsonNode node : data) {
-                String cmtId = node.path("id").asText(null);
-                String message = node.path("message").asText(null);
-                if (!isNonBlank(cmtId) || !isNonBlank(message)) {
-                    continue;
-                }
-                JsonNode fromNode = node.path("from");
-                String authorId = fromNode.path("id").asText(null);
-                String authorName = fromNode.path("name").asText(null);
-                String parentId = node.path("parent").path("id").asText(null);
-                comments.add(new GraphPostComment(
-                        cmtId.trim(),
-                        isNonBlank(parentId) ? parentId.trim() : null,
-                        isNonBlank(authorId) ? authorId.trim() : null,
-                        isNonBlank(authorName) ? authorName.trim() : "Khách Facebook",
-                        message.trim()
-                ));
-            }
-            return comments;
+                    .block(requestTimeout());
         } catch (WebClientResponseException ex) {
             throw new IllegalStateException(formatGraphError(ex), ex);
         } catch (Exception ex) {
             throw new IllegalStateException(ex.getMessage(), ex);
         }
+    }
+
+    private Duration requestTimeout() {
+        return Duration.ofMillis(Math.max(timeoutMs, MIN_TIMEOUT_MS));
     }
 
     private String buildEndpoint(String path) {
@@ -337,8 +406,40 @@ public class FacebookGraphServiceImpl implements FacebookGraphService {
         return baseUrl + "/" + cleanPath;
     }
 
-    private static String formatGraphError(WebClientResponseException ex) {
-        return "HTTP " + ex.getStatusCode().value() + " - " + ex.getResponseBodyAsString();
+    private String formatGraphError(WebClientResponseException ex) {
+        try {
+            JsonNode err = objectMapper.readTree(ex.getResponseBodyAsString()).path("error");
+            int code = err.path("code").asInt(-1);
+            String msg = err.path("message").asText("");
+            String userMsg = err.path("error_user_msg").asText("");
+
+            if (code == GRAPH_ERR_INVALID_TOKEN) {
+                if (msg.toLowerCase(Locale.ROOT).contains("page access token")
+                        || userMsg.toLowerCase(Locale.ROOT).contains("trang")) {
+                    return "Token vừa nhập là Mã truy cập cá nhân (User Token). Vui lòng chọn đúng Fanpage trong Graph API Explorer để lấy Page Access Token.";
+                }
+                return "Page Access Token Facebook không hợp lệ hoặc đã hết hạn. Vui lòng cấp lại Token mới trong cấu hình kênh.";
+            }
+            if (code == GRAPH_ERR_PERMISSION_DENIED || code == GRAPH_ERR_APP_PERMISSION_DENIED) {
+                return "Page Access Token chưa đủ quyền Facebook. Vui lòng cấp đủ quyền: pages_show_list, pages_read_engagement, pages_read_user_content, pages_manage_posts, pages_manage_engagement.";
+            }
+            if (code == GRAPH_ERR_INVALID_PARAM) {
+                return "Mã Fanpage (Page ID) hoặc mã bài viết không hợp lệ trên Facebook. Vui lòng kiểm tra lại cấu hình kênh.";
+            }
+            if (code == GRAPH_ERR_RATE_LIMIT_APP || code == GRAPH_ERR_RATE_LIMIT_USER || code == GRAPH_ERR_RATE_LIMIT_PAGE) {
+                return "Facebook đang tạm giới hạn tần suất đồng bộ. Vui lòng thử lại sau vài phút.";
+            }
+            if (isNonBlank(userMsg)) {
+                return userMsg;
+            }
+            if (code > 0) {
+                return "Không thể kết nối Facebook (mã lỗi " + code + "). Vui lòng kiểm tra lại Page ID và Page Access Token.";
+            }
+        } catch (Exception ignored) {
+            // Fall back to generic friendly Vietnamese message
+        }
+        return "Không thể kết nối tới Facebook Graph API (HTTP " + ex.getStatusCode().value()
+                + "). Vui lòng kiểm tra lại Page ID và Page Access Token.";
     }
 
     private String resolveActivePageAccessToken() {
@@ -349,10 +450,24 @@ public class FacebookGraphServiceImpl implements FacebookGraphService {
                 return channel.getAccessToken().trim();
             }
         }
-        if (isNonBlank(configuredPageAccessToken)) {
-            return configuredPageAccessToken.trim();
+        return isNonBlank(configuredPageAccessToken) ? configuredPageAccessToken.trim() : null;
+    }
+
+    private static void requireCredentials(String id, String accessToken, String errorMessage) {
+        if (!isNonBlank(id) || !isNonBlank(accessToken)) {
+            throw new IllegalStateException(errorMessage);
         }
-        return null;
+    }
+
+    private static String extractPostTitle(String body) {
+        String firstLine = body.trim().split("\\R")[0].trim();
+        return firstLine.length() > MAX_POST_TITLE_LENGTH
+                ? firstLine.substring(0, MAX_POST_TITLE_LENGTH)
+                : firstLine;
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        return node != null ? node.path(field).asText(null) : null;
     }
 
     private static boolean constantTimeEquals(String a, String b) {

@@ -29,6 +29,10 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class ChannelConfigServiceImpl implements ChannelConfigService {
 
+    private static final int DEFAULT_SYNC_POST_LIMIT = 10;
+    private static final int DEFAULT_SYNC_COMMENT_LIMIT = 25;
+    private static final int MAX_POST_CODE_LENGTH = 32;
+
     private final ChannelConfigRepository channelConfigRepository;
     private final FacebookGraphService facebookGraphService;
     private final SalePostRepository salePostRepository;
@@ -66,33 +70,22 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
         entity.setWebhookEnabled(Boolean.TRUE.equals(request.getWebhookEnabled()));
         entity.setStatus(resolveChannelStatus(entity));
 
-        ChannelConfig saved = channelConfigRepository.save(entity);
-        return toResponse(saved);
+        return toResponse(channelConfigRepository.save(entity));
     }
 
     @Override
     @Transactional
     public ChannelConfigResponse toggleWebhook(String id, boolean enabled) {
-        ChannelConfig entity = channelConfigRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Không tìm thấy cấu hình kênh bán", ErrorCode.COM_004));
+        ChannelConfig entity = findChannelOrThrow(id);
         entity.setWebhookEnabled(enabled);
         entity.setStatus(resolveChannelStatus(entity));
-        ChannelConfig saved = channelConfigRepository.save(entity);
-        return toResponse(saved);
+        return toResponse(channelConfigRepository.save(entity));
     }
 
     @Override
     @Transactional
     public ChannelConfigResponse verifyChannelConnection(String id) {
-        ChannelConfig channel = channelConfigRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Không tìm thấy cấu hình kênh bán", ErrorCode.COM_004));
-
-        if (channel.getPlatform() == PostPlatform.INTERNAL) {
-            throw new BadRequestException("Kênh nội bộ không kết nối qua Facebook Graph API.", ErrorCode.COM_001);
-        }
-        if (channel.getAccessToken() == null || channel.getAccessToken().isBlank()) {
-            throw new BadRequestException("Vui lòng nhập Page Access Token trước khi kiểm tra kết nối.", ErrorCode.COM_001);
-        }
+        ChannelConfig channel = requireFacebookChannelWithToken(id, "kiểm tra kết nối");
 
         try {
             String verifiedPageName = facebookGraphService.verifyPageAccessToken(
@@ -102,10 +95,9 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
             channel.setPageName(verifiedPageName);
             channel.setLastSyncAt(LocalDateTime.now());
             channel.setStatus(resolveChannelStatus(channel));
-            ChannelConfig saved = channelConfigRepository.save(channel);
-            return toResponse(saved);
+            return toResponse(channelConfigRepository.save(channel));
         } catch (Exception ex) {
-            throw new BadRequestException("Xác thực Fanpage Facebook thất bại: " + ex.getMessage(), ErrorCode.COM_002);
+            throw new BadRequestException(ex.getMessage(), ErrorCode.COM_002);
         }
     }
 
@@ -157,29 +149,23 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
     @Override
     @Transactional
     public void deleteChannel(String id) {
-        ChannelConfig channel = channelConfigRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Không tìm thấy cấu hình kênh bán", ErrorCode.COM_004));
-        channelConfigRepository.delete(channel);
+        channelConfigRepository.delete(findChannelOrThrow(id));
     }
 
     @Override
     @Transactional
     public ChannelSyncResponse syncChannelFromFacebook(String id) {
-        ChannelConfig channel = channelConfigRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Không tìm thấy cấu hình kênh bán", ErrorCode.COM_004));
-
-        if (channel.getPlatform() == PostPlatform.INTERNAL) {
-            throw new BadRequestException("Kênh nội bộ không đồng bộ với Facebook Graph API.", ErrorCode.COM_001);
-        }
-        if (channel.getAccessToken() == null || channel.getAccessToken().isBlank()) {
-            throw new BadRequestException("Vui lòng nhập Page Access Token trước khi đồng bộ Facebook.", ErrorCode.COM_001);
-        }
+        ChannelConfig channel = requireFacebookChannelWithToken(id, "đồng bộ Facebook");
 
         List<FacebookGraphService.GraphPagePost> fbPosts;
         try {
-            fbPosts = facebookGraphService.fetchPagePosts(channel.getPageId(), channel.getAccessToken(), 10);
+            fbPosts = facebookGraphService.fetchPagePosts(
+                    channel.getPageId(),
+                    channel.getAccessToken(),
+                    DEFAULT_SYNC_POST_LIMIT
+            );
         } catch (Exception ex) {
-            throw new BadRequestException("Không kết nối được Facebook Graph API: " + ex.getMessage(), ErrorCode.COM_002);
+            throw new BadRequestException(ex.getMessage(), ErrorCode.COM_002);
         }
 
         int syncedPosts = 0;
@@ -187,61 +173,17 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
         int skippedComments = 0;
 
         for (FacebookGraphService.GraphPagePost fbPost : fbPosts) {
-            SalePost post = salePostRepository.findByExternalPostIdWithProduct(fbPost.externalPostId())
-                    .orElse(null);
-            if (post == null) {
-                post = SalePost.builder()
-                        .postCode(generateFbPostCode(fbPost.externalPostId()))
-                        .externalPostId(fbPost.externalPostId())
-                        .platform(PostPlatform.FACEBOOK)
-                        .title(fbPost.title())
-                        .content(fbPost.content())
-                        .autoReplyEnabled(true)
-                        .autoCreateOrderEnabled(true)
-                        .status(PostStatus.PUBLISHED)
-                        .build();
-                post = salePostRepository.save(post);
+            PostSyncResult postResult = findOrCreateSyncedPost(fbPost);
+            if (postResult.created()) {
                 syncedPosts++;
             }
-
-            if (post.getStatus() != PostStatus.PUBLISHED) {
+            if (postResult.post().getStatus() != PostStatus.PUBLISHED) {
                 continue;
             }
 
-            List<FacebookGraphService.GraphPostComment> fbComments =
-                    facebookGraphService.fetchPostComments(fbPost.externalPostId(), channel.getAccessToken(), 25);
-
-            for (FacebookGraphService.GraphPostComment fbCmt : fbComments) {
-                if (facebookGraphService.isOwnPageAuthor(fbCmt.authorExternalId())
-                        || channel.getPageId().equals(fbCmt.authorExternalId())
-                        || postCommentRepository.existsByExternalCommentId(fbCmt.externalCommentId())) {
-                    skippedComments++;
-                    continue;
-                }
-
-                String internalParentId = null;
-                if (fbCmt.parentExternalId() != null && !fbCmt.parentExternalId().equals(fbPost.externalPostId())) {
-                    PostComment parent = postCommentRepository.findByExternalCommentId(fbCmt.parentExternalId())
-                            .orElse(null);
-                    if (parent != null && parent.getSalePost() != null
-                            && parent.getSalePost().getId().equals(post.getId())) {
-                        internalParentId = parent.getId();
-                    }
-                }
-
-                salePostService.processIncomingComment(
-                        post,
-                        internalParentId,
-                        fbCmt.externalCommentId(),
-                        PostPlatform.FACEBOOK,
-                        fbCmt.authorName(),
-                        fbCmt.authorExternalId(),
-                        fbCmt.message(),
-                        true,
-                        null
-                );
-                syncedComments++;
-            }
+            CommentSyncCounts counts = syncCommentsForPost(channel, postResult.post(), fbPost.externalPostId());
+            syncedComments += counts.synced();
+            skippedComments += counts.skipped();
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -261,6 +203,95 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
                 .build();
     }
 
+    private ChannelConfig findChannelOrThrow(String id) {
+        return channelConfigRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Không tìm thấy cấu hình kênh bán", ErrorCode.COM_004));
+    }
+
+    private ChannelConfig requireFacebookChannelWithToken(String id, String actionLabel) {
+        ChannelConfig channel = findChannelOrThrow(id);
+        if (channel.getPlatform() == PostPlatform.INTERNAL) {
+            throw new BadRequestException("Kênh nội bộ không hỗ trợ " + actionLabel + " qua Facebook.", ErrorCode.COM_001);
+        }
+        if (channel.getAccessToken() == null || channel.getAccessToken().isBlank()) {
+            throw new BadRequestException("Vui lòng nhập Page Access Token trước khi " + actionLabel + ".", ErrorCode.COM_001);
+        }
+        return channel;
+    }
+
+    private PostSyncResult findOrCreateSyncedPost(FacebookGraphService.GraphPagePost fbPost) {
+        SalePost existing = salePostRepository.findByExternalPostIdWithProduct(fbPost.externalPostId())
+                .orElse(null);
+        if (existing != null) {
+            return new PostSyncResult(existing, false);
+        }
+        SalePost created = salePostRepository.save(SalePost.builder()
+                .postCode(generateFbPostCode(fbPost.externalPostId()))
+                .externalPostId(fbPost.externalPostId())
+                .platform(PostPlatform.FACEBOOK)
+                .title(fbPost.title())
+                .content(fbPost.content())
+                .autoReplyEnabled(true)
+                .autoCreateOrderEnabled(true)
+                .status(PostStatus.PUBLISHED)
+                .build());
+        return new PostSyncResult(created, true);
+    }
+
+    private CommentSyncCounts syncCommentsForPost(ChannelConfig channel, SalePost post, String externalPostId) {
+        List<FacebookGraphService.GraphPostComment> fbComments;
+        try {
+            fbComments = facebookGraphService.fetchPostComments(
+                    externalPostId,
+                    channel.getAccessToken(),
+                    DEFAULT_SYNC_COMMENT_LIMIT
+            );
+        } catch (Exception ex) {
+            throw new BadRequestException(ex.getMessage(), ErrorCode.COM_002);
+        }
+
+        int synced = 0;
+        int skipped = 0;
+        for (FacebookGraphService.GraphPostComment fbCmt : fbComments) {
+            if (isSkippableComment(channel, fbCmt)) {
+                skipped++;
+                continue;
+            }
+
+            String internalParentId = resolveInternalParentCommentId(post, externalPostId, fbCmt.parentExternalId());
+            salePostService.processIncomingComment(
+                    post,
+                    internalParentId,
+                    fbCmt.externalCommentId(),
+                    PostPlatform.FACEBOOK,
+                    fbCmt.authorName(),
+                    fbCmt.authorExternalId(),
+                    fbCmt.message(),
+                    true,
+                    null
+            );
+            synced++;
+        }
+        return new CommentSyncCounts(synced, skipped);
+    }
+
+    private boolean isSkippableComment(ChannelConfig channel, FacebookGraphService.GraphPostComment fbCmt) {
+        return facebookGraphService.isOwnPageAuthor(fbCmt.authorExternalId())
+                || channel.getPageId().equals(fbCmt.authorExternalId())
+                || postCommentRepository.existsByExternalCommentId(fbCmt.externalCommentId());
+    }
+
+    private String resolveInternalParentCommentId(SalePost post, String externalPostId, String parentExternalId) {
+        if (parentExternalId == null || parentExternalId.equals(externalPostId)) {
+            return null;
+        }
+        PostComment parent = postCommentRepository.findByExternalCommentId(parentExternalId).orElse(null);
+        if (parent != null && parent.getSalePost() != null && parent.getSalePost().getId().equals(post.getId())) {
+            return parent.getId();
+        }
+        return null;
+    }
+
     private String generateFbPostCode(String externalPostId) {
         String clean = externalPostId.replaceAll("[^A-Za-z0-9]", "");
         String suffix = clean.length() > 8 ? clean.substring(clean.length() - 8) : clean;
@@ -268,8 +299,8 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
                 .toUpperCase(Locale.ROOT);
         while (salePostRepository.existsByPostCode(candidate)) {
             candidate = ("FB-" + Long.toHexString(System.nanoTime())).toUpperCase(Locale.ROOT);
-            if (candidate.length() > 32) {
-                candidate = candidate.substring(0, 32);
+            if (candidate.length() > MAX_POST_CODE_LENGTH) {
+                candidate = candidate.substring(0, MAX_POST_CODE_LENGTH);
             }
         }
         return candidate;
@@ -316,5 +347,11 @@ public class ChannelConfigServiceImpl implements ChannelConfigService {
             return "CONFIGURED";
         }
         return "DISCONNECTED";
+    }
+
+    private record PostSyncResult(SalePost post, boolean created) {
+    }
+
+    private record CommentSyncCounts(int synced, int skipped) {
     }
 }
