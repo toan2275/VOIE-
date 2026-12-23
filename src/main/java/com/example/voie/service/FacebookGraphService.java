@@ -34,6 +34,8 @@ public interface FacebookGraphService {
 
     String publishPagePost(String pageId, String accessToken, String message);
 
+    String publishPagePost(String pageId, String accessToken, String message, List<String> imageUrls);
+
     String verifyPageAccessToken(String pageId, String accessToken);
 
     List<GraphPagePost> fetchPagePosts(String pageId, String accessToken, int limit);

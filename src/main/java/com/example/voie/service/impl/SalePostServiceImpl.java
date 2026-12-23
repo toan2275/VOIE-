@@ -147,6 +147,7 @@ public class SalePostServiceImpl implements SalePostService {
     private final ConversationService conversationService;
     private final LlmAssistantService llmAssistantService;
     private final FacebookGraphService facebookGraphService;
+    private final SalePostFacebookPublisher salePostFacebookPublisher;
     private final SalePostCommentMapper salePostCommentMapper;
     private final ObjectMapper objectMapper;
 
@@ -167,22 +168,22 @@ public class SalePostServiceImpl implements SalePostService {
         PostPlatform effectivePlatform = request.getPlatform() != null ? request.getPlatform() : PostPlatform.INTERNAL;
         PostStatus effectiveStatus = request.getStatus() != null ? request.getStatus() : PostStatus.PUBLISHED;
 
+        Product product = resolveOptionalProduct(request.getProductSku());
         if (Boolean.TRUE.equals(request.getPublishToFacebook())) {
-            externalPostId = publishNewPostToFacebook(
+            externalPostId = salePostFacebookPublisher.publishNewPost(
                     effectivePlatform,
                     effectiveStatus,
                     externalPostId,
                     request.getTitle(),
                     request.getContent(),
-                    request.getPriceVnd()
+                    request.getPriceVnd(),
+                    product
             );
         }
 
         if (externalPostId != null && salePostRepository.existsByExternalPostId(externalPostId)) {
             throw new ConflictException(ErrorCode.POST_002);
         }
-
-        Product product = resolveOptionalProduct(request.getProductSku());
 
         SalePost entity = SalePost.builder()
                 .postCode(postCode)
@@ -679,62 +680,6 @@ public class SalePostServiceImpl implements SalePostService {
         }
         return productRepository.findBySkuWithCategory(cleanSku)
                 .orElseThrow(() -> new NotFoundException(ErrorCode.PROD_001));
-    }
-
-    private String publishNewPostToFacebook(
-            PostPlatform platform,
-            PostStatus status,
-            String explicitExternalPostId,
-            String title,
-            String content,
-            Integer priceVnd) {
-        if (platform == PostPlatform.INTERNAL) {
-            throw new BadRequestException(
-                    "Chỉ bài đăng Facebook hoặc Đa kênh mới hỗ trợ đăng trực tiếp lên Fanpage.",
-                    ErrorCode.COM_001
-            );
-        }
-        if (status != PostStatus.PUBLISHED) {
-            throw new BadRequestException(
-                    "Chỉ đăng trực tiếp lên Facebook khi trạng thái bài viết là Đang đăng (PUBLISHED).",
-                    ErrorCode.COM_001
-            );
-        }
-        if (explicitExternalPostId != null) {
-            throw new BadRequestException(
-                    "Vui lòng để trống Facebook External Post ID khi chọn tự động đăng bài mới lên Fanpage.",
-                    ErrorCode.COM_001
-            );
-        }
-
-        ChannelConfig fbChannel = channelConfigRepository.findAllByOrderByUpdatedAtDesc().stream()
-                .filter(ch -> ch.getPlatform() != PostPlatform.INTERNAL
-                        && isNonBlank(ch.getPageId())
-                        && isNonBlank(ch.getAccessToken()))
-                .findFirst()
-                .orElseThrow(() -> new BadRequestException(
-                        "Chưa có Fanpage Facebook cấu hình Page Access Token. Vui lòng vào Kết nối Kênh để thiết lập.",
-                        ErrorCode.COM_001
-                ));
-
-        StringBuilder fbMessage = new StringBuilder();
-        fbMessage.append(title.trim()).append("\n\n").append(content.trim());
-        if (priceVnd != null && priceVnd > 0) {
-            fbMessage.append("\n\nGiá bán: ").append(String.format("%,d", priceVnd).replace(',', '.')).append("đ");
-        }
-
-        try {
-            return facebookGraphService.publishPagePost(
-                    fbChannel.getPageId().trim(),
-                    fbChannel.getAccessToken().trim(),
-                    fbMessage.toString()
-            );
-        } catch (Exception ex) {
-            throw new BadRequestException(
-                    "Không đăng được bài lên Facebook Graph API: " + ex.getMessage(),
-                    ErrorCode.COM_002
-            );
-        }
     }
 
     private Map<String, Long> toCountMap(List<Object[]> rows) {
