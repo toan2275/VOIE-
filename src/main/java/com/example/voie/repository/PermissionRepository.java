@@ -6,10 +6,16 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 
 @Repository
 public interface PermissionRepository extends JpaRepository<Permission, String> {
+
+    List<Permission> findAllByOrderByResourceAscCodeAsc();
+
+    List<Permission> findByCodeIn(Collection<String> codes);
 
     @Query(value = """
             SELECT DISTINCT p.code

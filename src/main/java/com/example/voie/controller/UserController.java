@@ -29,26 +29,26 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/users")
 @RequiredArgsConstructor
-@Tag(name = "Users & Profiles (Skeleton)", description = "User profile management and staff account administration")
+@Tag(name = "Users & Profiles", description = "User profile management and staff account administration")
 public class UserController {
 
     private final UserManagementService userManagementService;
 
     @GetMapping("/me")
-    @Operation(summary = "[Skeleton] Get current authenticated user profile")
+    @Operation(summary = "Get current authenticated user profile")
     public BaseResponse<UserAccountResponse> getMyProfile() {
         return BaseResponse.success(userManagementService.getCurrentUserProfile());
     }
 
     @PutMapping("/me")
-    @Operation(summary = "[Skeleton] Update current authenticated user profile")
+    @Operation(summary = "Update current authenticated user profile")
     public BaseResponse<UserAccountResponse> updateMyProfile(@Valid @RequestBody UpdateUserProfileRequest request) {
-        return BaseResponse.success(userManagementService.updateCurrentUserProfile(request));
+        return BaseResponse.success(userManagementService.updateCurrentUserProfile(request), "Cập nhật hồ sơ cá nhân thành công");
     }
 
     @GetMapping
     @PreAuthorize("hasAuthority('PERM_USER_READ')")
-    @Operation(summary = "[Skeleton] List all user accounts with roles")
+    @Operation(summary = "List all user accounts with roles")
     public BaseResponse<PageResponse<UserAccountResponse>> getUsers(
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
@@ -57,16 +57,16 @@ public class UserController {
 
     @PatchMapping("/{userId}/status")
     @PreAuthorize("hasAuthority('PERM_ADMIN_MANAGE')")
-    @Operation(summary = "[Skeleton] Update account status (ACTIVE / LOCKED)")
+    @Operation(summary = "Update account status and evict Redis permission cache")
     public BaseResponse<UserAccountResponse> updateUserStatus(
             @PathVariable String userId,
             @RequestParam AccountStatus status) {
-        return BaseResponse.success(userManagementService.updateUserStatus(userId, status));
+        return BaseResponse.success(userManagementService.updateUserStatus(userId, status), "Cập nhật trạng thái tài khoản thành công");
     }
 
     @PutMapping("/{userId}/roles")
     @PreAuthorize("hasAuthority('PERM_ADMIN_MANAGE')")
-    @Operation(summary = "[Skeleton] Assign roles to a user account")
+    @Operation(summary = "Assign roles to a user account and evict Redis permission cache")
     public BaseResponse<UserAccountResponse> assignRoles(
             @PathVariable String userId,
             @Valid @RequestBody AssignRolesRequest request) {

@@ -116,11 +116,13 @@ class ReportDashboardIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.range").value("all"));
 
-        // Verify operational summary also reflects real counts
-        performGet("/api/v1/reports/summary", adminToken)
+        // Verify operational summary also reflects real counts and supports days filter
+        performGet("/api/v1/reports/summary?days=30", adminToken)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total_draft_orders", greaterThanOrEqualTo(2)))
                 .andExpect(jsonPath("$.data.confirmed_orders", greaterThanOrEqualTo(1)))
-                .andExpect(jsonPath("$.data.pending_orders", greaterThanOrEqualTo(1)));
+                .andExpect(jsonPath("$.data.pending_orders", greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.data.total_revenue_vnd", greaterThanOrEqualTo(318000)))
+                .andExpect(jsonPath("$.data.daily_series", hasSize(30)));
     }
 }

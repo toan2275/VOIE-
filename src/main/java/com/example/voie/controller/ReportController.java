@@ -16,16 +16,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/reports")
 @RequiredArgsConstructor
-@Tag(name = "Operational Reports", description = "Server-side analytics for orders, AI comments & Pancake operations")
+@Tag(name = "Operational Reports", description = "Server-side analytics for orders, revenue, AI comments, CRM & Pancake operations")
 public class ReportController {
 
     private final ReportService reportService;
 
     @GetMapping("/summary")
     @PreAuthorize("hasAuthority('PERM_ORDER_READ')")
-    @Operation(summary = "Get real-time operational metrics summary from database")
-    public BaseResponse<ReportSummaryResponse> getSummary() {
-        return BaseResponse.success(reportService.getOperationalSummary());
+    @Operation(summary = "Get real-time operational & dashboard metrics summary from MySQL")
+    public BaseResponse<ReportSummaryResponse> getSummary(
+            @RequestParam(required = false) Integer days) {
+        return BaseResponse.success(reportService.getOperationalSummary(days));
     }
 
     @GetMapping("/dashboard")

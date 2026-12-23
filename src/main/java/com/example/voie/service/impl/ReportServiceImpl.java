@@ -1,10 +1,13 @@
 package com.example.voie.service.impl;
 
+import com.example.voie.entity.Customer;
 import com.example.voie.entity.DraftOrder;
 import com.example.voie.entity.DraftOrderItem;
+import com.example.voie.entity.HitlFeedback;
 import com.example.voie.entity.PostComment;
 import com.example.voie.entity.Product;
 import com.example.voie.entity.ProductVariant;
+import com.example.voie.entity.ConversationSession;
 import com.example.voie.entity.SalePost;
 import com.example.voie.entity.dto.response.ReportDashboardResponse;
 import com.example.voie.entity.dto.response.ReportDashboardResponse.ChartPointItem;
@@ -14,13 +17,17 @@ import com.example.voie.entity.dto.response.ReportDashboardResponse.RecentOrderI
 import com.example.voie.entity.dto.response.ReportDashboardResponse.RecentPostItem;
 import com.example.voie.entity.dto.response.ReportDashboardResponse.TopProductItem;
 import com.example.voie.entity.dto.response.ReportSummaryResponse;
+import com.example.voie.entity.dto.response.ReportSummaryResponse.DailyMetricPoint;
+import com.example.voie.entity.dto.response.ReportSummaryResponse.RecentCommentSummary;
+import com.example.voie.entity.dto.response.ReportSummaryResponse.RecentOrderSummary;
+import com.example.voie.entity.dto.response.ReportSummaryResponse.TopProductStat;
 import com.example.voie.entity.enums.CommentReplyStatus;
 import com.example.voie.entity.enums.ConversationStatus;
-import com.example.voie.entity.enums.FieldStatus;
 import com.example.voie.entity.enums.OrderStatus;
 import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.CustomerRepository;
 import com.example.voie.repository.DraftOrderRepository;
+import com.example.voie.repository.HitlFeedbackRepository;
 import com.example.voie.repository.PostCommentRepository;
 import com.example.voie.repository.ProductRepository;
 import com.example.voie.repository.ProductVariantRepository;
@@ -47,6 +54,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ReportServiceImpl implements ReportService {
 
+    private static final int DEFAULT_SUMMARY_DAYS = 7;
+    private static final int MAX_SUMMARY_DAYS = 30;
+    private static final int SUMMARY_RECENT_LIMIT = 5;
     private static final DateTimeFormatter DAY_LABEL_FMT = DateTimeFormatter.ofPattern("dd/MM");
     private static final DateTimeFormatter MONTH_LABEL_FMT = DateTimeFormatter.ofPattern("MM/yyyy");
 
@@ -54,55 +64,79 @@ public class ReportServiceImpl implements ReportService {
     private final SalePostRepository salePostRepository;
     private final PostCommentRepository postCommentRepository;
     private final CustomerRepository customerRepository;
+    private final HitlFeedbackRepository hitlFeedbackRepository;
     private final ProductRepository productRepository;
     private final ProductVariantRepository productVariantRepository;
     private final ConversationSessionRepository conversationSessionRepository;
 
     @Override
     @Transactional(readOnly = true)
-    public ReportSummaryResponse getOperationalSummary() {
-        List<DraftOrder> allOrders = draftOrderRepository.findAllWithItemsInRange(null, null);
-        long confirmed = countByStatus(allOrders, OrderStatus.CONFIRMED);
-        long pending = countByStatus(allOrders, OrderStatus.PENDING_REVIEW);
-        long rejected = countByStatus(allOrders, OrderStatus.REJECTED)
-                + countByStatus(allOrders, OrderStatus.CANCELLED);
+    public ReportSummaryResponse getOperationalSummary(Integer days) {
+        int chartDays = (days == null || days <= 0) ? DEFAULT_SUMMARY_DAYS : Math.min(days, MAX_SUMMARY_DAYS);
+        LocalDateTime cutoff = (days != null && days > 0)
+                ? LocalDate.now().minusDays(chartDays - 1L).atStartOfDay()
+                : null;
 
-        long missingSku = 0L;
-        long missingQty = 0L;
-        long missingPhone = 0L;
-        long missingAddress = 0L;
-        for (DraftOrder order : allOrders) {
-            if (!isNonBlank(order.getPhone())) {
-                missingPhone++;
-            }
-            if (!isNonBlank(order.getShippingAddress())) {
-                missingAddress++;
-            }
-            for (DraftOrderItem item : order.getItems()) {
-                if (item.getSkuStatus() != FieldStatus.FOUND) {
-                    missingSku++;
-                }
-                if (item.getQuantityStatus() != FieldStatus.FOUND) {
-                    missingQty++;
-                }
+        List<DraftOrder> allOrders = draftOrderRepository.findAllWithItemsInRange(null, null);
+        List<DraftOrder> scopedOrders = cutoff == null
+                ? allOrders
+                : allOrders.stream().filter(o -> o.getCreatedAt() != null && !o.getCreatedAt().isBefore(cutoff)).toList();
+        List<PostComment> allComments = postCommentRepository.findWithDetailsInRange(null, null);
+        List<PostComment> scopedComments = cutoff == null
+                ? allComments
+                : allComments.stream().filter(c -> c.getCreatedAt() != null && !c.getCreatedAt().isBefore(cutoff)).toList();
+
+        long confirmedCount = 0L;
+        long pendingCount = 0L;
+        long rejectedCount = 0L;
+        long cancelledCount = 0L;
+        long totalRevenueVnd = 0L;
+        List<DraftOrder> confirmedOrders = new ArrayList<>();
+
+        for (DraftOrder order : scopedOrders) {
+            OrderStatus status = order.getStatus();
+            if (status == OrderStatus.CONFIRMED) {
+                confirmedCount++;
+                totalRevenueVnd += resolveOrderAmountVnd(order);
+                confirmedOrders.add(order);
+            } else if (status == OrderStatus.PENDING_REVIEW) {
+                pendingCount++;
+            } else if (status == OrderStatus.REJECTED) {
+                rejectedCount++;
+            } else if (status == OrderStatus.CANCELLED) {
+                cancelledCount++;
             }
         }
 
-        Map<String, Long> breakdown = new LinkedHashMap<>();
-        breakdown.put("missing_phone", missingPhone);
-        breakdown.put("missing_address", missingAddress);
-        breakdown.put("unresolved_sku", missingSku);
-        breakdown.put("unresolved_quantity", missingQty);
+        long totalOrders = scopedOrders.size();
+        double conversionRate = totalOrders > 0 ? roundOneDecimal((confirmedCount * 100.0) / totalOrders) : 0.0;
+        long totalComments = scopedComments.size();
+        long processedComments = scopedComments.stream()
+                .filter(c -> c.getReplyStatus() != CommentReplyStatus.PENDING)
+                .count();
+
+        List<Customer> customers = customerRepository.findAll();
+        List<HitlFeedback> feedbacks = hitlFeedbackRepository.findAll();
+        CatalogLookup catalogLookup = buildCatalogLookup();
 
         return ReportSummaryResponse.builder()
-                .totalDraftOrders((long) allOrders.size())
-                .confirmedOrders(confirmed)
-                .pendingOrders(pending)
-                .rejectedOrders(rejected)
+                .totalDraftOrders(totalOrders)
+                .confirmedOrders(confirmedCount)
+                .pendingOrders(pendingCount)
+                .rejectedOrders(rejectedCount)
+                .cancelledOrders(cancelledCount)
+                .totalRevenueVnd(totalRevenueVnd)
+                .conversionRatePercent(conversionRate)
                 .totalSalePosts(salePostRepository.count())
-                .totalCommentsProcessed(postCommentRepository.count())
-                .totalCustomers(customerRepository.count())
-                .fieldErrorBreakdown(breakdown)
+                .totalComments(totalComments)
+                .totalCommentsProcessed(processedComments)
+                .totalCustomers((long) customers.size())
+                .customerTierBreakdown(buildCustomerTierBreakdown(customers))
+                .fieldErrorBreakdown(buildFieldErrorBreakdown(feedbacks))
+                .dailySeries(buildSummaryDailySeries(allOrders, chartDays))
+                .topProducts(buildSummaryTopProducts(confirmedOrders, catalogLookup))
+                .recentComments(buildSummaryRecentComments(allComments))
+                .recentOrders(buildSummaryRecentOrders(allOrders, catalogLookup))
                 .build();
     }
 
@@ -712,6 +746,161 @@ public class ReportServiceImpl implements ReportService {
             this.categoryCode = categoryCode;
             this.imageUrl = imageUrl;
         }
+    }
+
+    private List<DailyMetricPoint> buildSummaryDailySeries(List<DraftOrder> orders, int chartDays) {
+        LocalDate today = LocalDate.now();
+        Map<LocalDate, long[]> buckets = new LinkedHashMap<>();
+        for (int i = chartDays - 1; i >= 0; i--) {
+            buckets.put(today.minusDays(i), new long[]{0L, 0L, 0L});
+        }
+        for (DraftOrder order : orders) {
+            if (order.getCreatedAt() == null) {
+                continue;
+            }
+            long[] bucket = buckets.get(order.getCreatedAt().toLocalDate());
+            if (bucket == null) {
+                continue;
+            }
+            bucket[0]++;
+            if (order.getStatus() == OrderStatus.CONFIRMED) {
+                bucket[1]++;
+                bucket[2] += resolveOrderAmountVnd(order);
+            }
+        }
+        List<DailyMetricPoint> series = new ArrayList<>(buckets.size());
+        for (Map.Entry<LocalDate, long[]> entry : buckets.entrySet()) {
+            LocalDate day = entry.getKey();
+            long[] val = entry.getValue();
+            series.add(DailyMetricPoint.builder()
+                    .dateLabel(day.format(DAY_LABEL_FMT))
+                    .isoDate(day.toString())
+                    .orderCount(val[0])
+                    .confirmedCount(val[1])
+                    .revenueVnd(val[2])
+                    .build());
+        }
+        return series;
+    }
+
+    private List<TopProductStat> buildSummaryTopProducts(List<DraftOrder> confirmedOrders, CatalogLookup lookup) {
+        return buildTopProducts(confirmedOrders, lookup).stream()
+                .map(item -> TopProductStat.builder()
+                        .sku(item.getSku())
+                        .productName(item.getProductName())
+                        .imageUrl(item.getImageUrl())
+                        .soldQty(item.getSoldQuantity())
+                        .revenueVnd(item.getRevenueVnd())
+                        .sharePercent(item.getSharePercent())
+                        .build())
+                .toList();
+    }
+
+    private List<RecentCommentSummary> buildSummaryRecentComments(List<PostComment> comments) {
+        List<PostComment> latest = comments.stream()
+                .sorted(Comparator.comparing(PostComment::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .limit(SUMMARY_RECENT_LIMIT)
+                .toList();
+        if (latest.isEmpty()) {
+            return List.of();
+        }
+        List<ConversationSession> allSessions = conversationSessionRepository.findAll();
+        return latest.stream()
+                .map(c -> RecentCommentSummary.builder()
+                        .id(c.getId())
+                        .postId(c.getSalePost() != null ? c.getSalePost().getId() : null)
+                        .postCode(c.getSalePost() != null ? c.getSalePost().getPostCode() : null)
+                        .conversationId(resolveConversationIdForComment(c, allSessions))
+                        .authorName(c.getAuthorName())
+                        .commentText(c.getCommentText())
+                        .replyStatus(c.getReplyStatus() != null ? c.getReplyStatus().name() : "PENDING")
+                        .createdAt(c.getCreatedAt())
+                        .build())
+                .toList();
+    }
+
+    private String resolveConversationIdForComment(PostComment comment, List<ConversationSession> sessions) {
+        String draftOrderId = comment.getDraftOrder() != null ? comment.getDraftOrder().getId() : null;
+        if (draftOrderId != null) {
+            for (ConversationSession s : sessions) {
+                if (s.getLinkedDraftOrder() != null && draftOrderId.equals(s.getLinkedDraftOrder().getId())) {
+                    return s.getId();
+                }
+            }
+        }
+        String commentId = comment.getId();
+        for (ConversationSession s : sessions) {
+            if (s.getExternalThreadId() != null && commentId != null && s.getExternalThreadId().contains(commentId)) {
+                return s.getId();
+            }
+        }
+        String author = comment.getAuthorName() != null ? comment.getAuthorName().trim() : "";
+        if (!author.isEmpty()) {
+            return sessions.stream()
+                    .filter(s -> s.getCustomerName() != null && s.getCustomerName().trim().equalsIgnoreCase(author))
+                    .max(Comparator.comparing(ConversationSession::getLastMessageAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .map(ConversationSession::getId)
+                    .orElse(null);
+        }
+        return null;
+    }
+
+    private List<RecentOrderSummary> buildSummaryRecentOrders(List<DraftOrder> orders, CatalogLookup lookup) {
+        return orders.stream()
+                .sorted(Comparator.comparing(DraftOrder::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .limit(SUMMARY_RECENT_LIMIT)
+                .map(o -> RecentOrderSummary.builder()
+                        .id(o.getId())
+                        .orderCode(o.getOrderCode())
+                        .customerName(isNonBlank(o.getCustomerName())
+                                ? o.getCustomerName()
+                                : (o.getPhone() != null ? o.getPhone() : "Chưa rõ tên"))
+                        .productSummary(summarizeOrderProducts(o, lookup))
+                        .totalAmountVnd(o.getTotalAmountVnd())
+                        .status(o.getStatus() != null ? o.getStatus().name() : OrderStatus.PENDING_REVIEW.name())
+                        .createdAt(o.getCreatedAt())
+                        .build())
+                .toList();
+    }
+
+    private Map<String, Long> buildCustomerTierBreakdown(List<Customer> customers) {
+        Map<String, Long> breakdown = new LinkedHashMap<>();
+        breakdown.put("BRONZE", 0L);
+        breakdown.put("SILVER", 0L);
+        breakdown.put("GOLD", 0L);
+        breakdown.put("DIAMOND", 0L);
+        for (Customer c : customers) {
+            String tier = c.getTier() == null ? "BRONZE" : switch (c.getTier().trim().toUpperCase(Locale.ROOT)) {
+                case "DIAMOND" -> "DIAMOND";
+                case "GOLD", "VIP" -> "GOLD";
+                case "SILVER", "RETURNING" -> "SILVER";
+                default -> "BRONZE";
+            };
+            breakdown.put(tier, breakdown.getOrDefault(tier, 0L) + 1L);
+        }
+        return breakdown;
+    }
+
+    private Map<String, Long> buildFieldErrorBreakdown(List<HitlFeedback> feedbacks) {
+        Map<String, Long> counts = new HashMap<>();
+        for (HitlFeedback fb : feedbacks) {
+            String raw = fb.getCorrectedFields();
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String cleaned = raw.replace("[", "").replace("]", "").replace("\"", "");
+            for (String token : cleaned.split(",")) {
+                String field = token.trim();
+                if (!field.isEmpty()) {
+                    counts.put(field, counts.getOrDefault(field, 0L) + 1L);
+                }
+            }
+        }
+        Map<String, Long> sorted = new LinkedHashMap<>();
+        counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .forEach(e -> sorted.put(e.getKey(), e.getValue()));
+        return sorted;
     }
 
     private static final class CatalogLookup {
