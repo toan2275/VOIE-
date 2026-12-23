@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +20,20 @@ import java.util.Optional;
 public interface PostCommentRepository extends JpaRepository<PostComment, String> {
 
         Optional<PostComment> findByExternalCommentId(String externalCommentId);
+
+        @Query("""
+                        SELECT c
+                        FROM PostComment c
+                        LEFT JOIN FETCH c.salePost sp
+                        LEFT JOIN FETCH sp.product p
+                        LEFT JOIN FETCH c.draftOrder o
+                        WHERE (:startAt IS NULL OR c.createdAt >= :startAt)
+                          AND (:endAt IS NULL OR c.createdAt <= :endAt)
+                        ORDER BY c.createdAt DESC
+                        """)
+        List<PostComment> findWithDetailsInRange(
+                        @Param("startAt") LocalDateTime startAt,
+                        @Param("endAt") LocalDateTime endAt);
 
         boolean existsByExternalCommentId(String externalCommentId);
 

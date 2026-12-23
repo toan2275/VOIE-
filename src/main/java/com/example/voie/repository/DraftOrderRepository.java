@@ -9,6 +9,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 @Repository
 public interface DraftOrderRepository extends JpaRepository<DraftOrder, String> {
 
@@ -20,7 +23,20 @@ public interface DraftOrderRepository extends JpaRepository<DraftOrder, String> 
             """)
     Page<DraftOrder> findByStatusFilter(@Param("status") OrderStatus status, Pageable pageable);
 
+    @Query("""
+            SELECT DISTINCT o
+            FROM DraftOrder o
+            LEFT JOIN FETCH o.items
+            WHERE (:startAt IS NULL OR o.createdAt >= :startAt)
+              AND (:endAt IS NULL OR o.createdAt <= :endAt)
+            ORDER BY o.createdAt DESC
+            """)
+    List<DraftOrder> findAllWithItemsInRange(@Param("startAt") LocalDateTime startAt,
+                                             @Param("endAt") LocalDateTime endAt);
+
     boolean existsByOrderCode(String orderCode);
 
     long countByOrderCodeStartingWith(String prefix);
+
+    long countByStatus(OrderStatus status);
 }
