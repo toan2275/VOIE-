@@ -11,11 +11,24 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface SalePostRepository extends JpaRepository<SalePost, String> {
+
+    @Query("""
+            SELECT sp
+            FROM SalePost sp
+            LEFT JOIN FETCH sp.product p
+            LEFT JOIN FETCH p.category
+            WHERE (:startAt IS NULL OR sp.createdAt >= :startAt)
+              AND (:endAt IS NULL OR sp.createdAt <= :endAt)
+            ORDER BY sp.createdAt DESC
+            """)
+    List<SalePost> findWithProductInRange(@Param("startAt") LocalDateTime startAt,
+                                          @Param("endAt") LocalDateTime endAt);
 
     boolean existsByPostCode(String postCode);
 

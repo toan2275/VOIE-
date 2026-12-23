@@ -17,6 +17,8 @@ public interface ConversationSessionRepository extends JpaRepository<Conversatio
 
     Page<ConversationSession> findByStatus(ConversationStatus status, Pageable pageable);
 
+    long countByStatusIn(List<ConversationStatus> statuses);
+
     List<ConversationSession> findByLinkedDraftOrder_Id(String draftOrderId);
 
     @Query(value = """
