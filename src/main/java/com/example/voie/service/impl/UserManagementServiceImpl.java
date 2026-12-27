@@ -89,7 +89,19 @@ public class UserManagementServiceImpl implements UserManagementService {
             profile.setAddress(trimToNull(request.getAddress()));
         }
 
-        userProfileRepository.save(profile);
+        UserProfile savedProfile = userProfileRepository.save(profile);
+        auditLogService.record(
+                "USER",
+                "UPDATE_SELF_PROFILE",
+                "UserProfile",
+                account.getId(),
+                "Người dùng " + account.getUsername() + " tự cập nhật hồ sơ cá nhân",
+                null,
+                Map.of(
+                        "username", account.getUsername(),
+                        "email", savedProfile.getEmail() != null ? savedProfile.getEmail() : ""
+                )
+        );
         return toResponse(account, loadRoleLookupMap());
     }
 
