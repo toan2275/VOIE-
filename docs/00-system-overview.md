@@ -20,12 +20,15 @@
     - Quản lý Đơn hàng nháp & HITL + Customers CRM (`DraftOrderController`, `CustomerController`): kiểm duyệt `@Version`, trừ tồn `Math.max(0, stock - qty)` & cảnh báo `[OUT_OF_STOCK_WARNING]` khi chốt, hoàn tồn khi hủy đơn đã chốt, tự động cập nhật hồ sơ khách quen CRM.
     - Bài đăng Bán áo & Bình luận AI (`SalePostController` `/api/v1/posts/**`): gắn SKU Catalog, phân loại ý định bình luận (`ORDER_INTENT`, `PRODUCT_INQUIRY`, `OUT_OF_CATALOG`, `GENERAL_CHAT`), kế thừa ngữ cảnh sản phẩm từ bài đăng, gộp bình luận nối tiếp vào đơn nháp còn thiếu thông tin, sinh & duyệt phản hồi AI (nội bộ / Facebook Graph API).
     - Kênh bán hàng & Webhook Facebook (`ChannelConfigController`, `FacebookWebhookController`): cấu hình Fanpage + che token bảo mật (`EAAG...****7890`), xác minh `hub.verify_token` (`403 FB_002`), xác thực HMAC-SHA256 `X-Hub-Signature-256` chống timing attack (`MessageDigest.isEqual`) và idempotency theo `external_comment_id`.
-  - **Khung mở rộng sau**: `ReportController`, `AuditLogController`, `HitlFeedbackController`, `UserController`, `RbacController`.
+    - Báo cáo vận hành & Giám sát (`ReportController`, `AuditLogController`): thống kê doanh thu/tỷ lệ chốt/hạng khách hàng CRM/tỷ lệ lỗi trường AI và nhật ký thao tác hệ thống có JSON diff.
+    - Quản trị người dùng, Hồ sơ cá nhân & RBAC (`UserController`, `RbacController`): tạo/cập nhật trạng thái tài khoản, xem & cập nhật hồ sơ `/users/me`, gán role, phân quyền ma trận permission và kiểm tra quyền thời gian thực.
+    - Dữ liệu HITL AI (`HitlFeedbackController`): tự động thu thập phản hồi sửa sai từ đơn nháp (`hitl_feedbacks`), phân tích trường hay sai và xuất dataset định dạng `.jsonl` để tái huấn luyện.
+    - Bảng điểm thực nghiệm NLP (`ReferenceDataController`): cung cấp bộ mẫu thử `/samples`, hội thoại tham chiếu `/conversations`, số liệu đối sánh `M1/M2/M3` trên `val`/`test_internal`/`test_independent` (`/benchmarks`), và endpoint đánh giá trực tiếp engine M3 (`/benchmarks/evaluate`).
 
 ## 2) Technology Stack (`pom.xml`)
 - Java 21, Spring Boot 3.5.9
 - Spring Web, WebFlux (`WebClient`), Validation, Data JPA, Security, Actuator + Micrometer Prometheus
-- MySQL 8.0 (runtime), H2 `MODE=MySQL` (test), Flyway (`V20261207_01..03`, `V20261208_01`, `V20261209_01`, `V20261215_01`)
+- MySQL 8.0 (runtime), H2 `MODE=MySQL` (test), Flyway (`V20261207_01..03`, `V20261208_01`, `V20261209_01`, `V20261215_01..03`, `V20261217_01`)
 - Redis 7 + Spring Session + Redisson `3.20.0` + Bucket4j `8.3.0`
 - JWT (`jjwt 0.11.5`, thuật toán HS512)
 - SpringDoc OpenAPI `2.8.0` (`/swagger-ui.html`, `/v3/api-docs`)
