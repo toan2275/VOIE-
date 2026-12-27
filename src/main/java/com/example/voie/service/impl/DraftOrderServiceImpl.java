@@ -28,6 +28,7 @@ import com.example.voie.security.SecurityUtils;
 import com.example.voie.service.AuditLogService;
 import com.example.voie.service.CustomerService;
 import com.example.voie.service.DraftOrderService;
+import com.example.voie.service.HitlFeedbackService;
 import com.example.voie.utils.TextUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -56,6 +57,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
     private final ConversationSessionRepository conversationSessionRepository;
     private final CustomerService customerService;
     private final AuditLogService auditLogService;
+    private final HitlFeedbackService hitlFeedbackService;
     private final DraftOrderMapper draftOrderMapper;
 
     @Override
@@ -114,6 +116,8 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             );
         }
 
+        HitlFeedbackService.OrderEditSnapshot beforeSnapshot = hitlFeedbackService.snapshotOrder(order);
+
         applyEditableOrderFields(order, request);
         order.getItems().clear();
         if (request.getEvidenceSpans() != null) {
@@ -122,6 +126,7 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         populateItemsAndValidation(order, request);
 
         DraftOrder saved = draftOrderRepository.save(order);
+        hitlFeedbackService.captureDraftOrderCorrection(beforeSnapshot, saved);
         return draftOrderMapper.toResponse(saved);
     }
 

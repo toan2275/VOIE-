@@ -17,8 +17,11 @@ import java.time.LocalDateTime;
 public class HitlFeedbackResponse {
     private String id;
     private String draftOrderId;
+    private String draftOrderCode;
     private String rawText;
     private String engineUsed;
+    private String predictedJson;
+    private String correctedJson;
     private String correctedFields;
     private String reviewedBy;
     private Boolean exportedToDataset;
