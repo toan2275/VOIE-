@@ -142,4 +142,40 @@ class AuthAndSecurityIntegrationTests extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
     }
+
+    @Test
+    void should_ReadAndUpdateOwnProfile_When_Authenticated() throws Exception {
+        String staffToken = loginAndGetAccessToken("staff", "Staff@123");
+
+        performGet("/api/v1/users/me", staffToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.username").value("staff"))
+                .andExpect(jsonPath("$.data.roles").isArray());
+
+        String updatePayload = """
+                {
+                  "first_name": "Nhân Viên",
+                  "last_name": "Chốt Đơn",
+                  "email": "staff.profile.updated@voie.local",
+                  "phone_number": "0912345678",
+                  "address": "123 Cầu Giấy, Hà Nội"
+                }
+                """;
+
+        performPut("/api/v1/users/me", updatePayload, staffToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.first_name").value("Nhân Viên"))
+                .andExpect(jsonPath("$.data.last_name").value("Chốt Đơn"))
+                .andExpect(jsonPath("$.data.email").value("staff.profile.updated@voie.local"))
+                .andExpect(jsonPath("$.data.phone_number").value("0912345678"));
+
+        String invalidEmailPayload = """
+                {
+                  "email": "not-an-email"
+                }
+                """;
+        performPut("/api/v1/users/me", invalidEmailPayload, staffToken)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("COM_001"));
+    }
 }
