@@ -68,6 +68,19 @@ public class DraftOrder extends BaseEntity {
     @Column(name = "total_amount_vnd")
     private Integer totalAmountVnd;
 
+    @Column(name = "order_type", nullable = false, length = 30)
+    @Builder.Default
+    private String orderType = "STANDARD";
+
+    @Column(name = "exchange_from_order_id", length = 36, columnDefinition = "char(36)")
+    private String exchangeFromOrderId;
+
+    @Column(name = "exchange_from_order_code", length = 32)
+    private String exchangeFromOrderCode;
+
+    @Column(name = "return_reason", length = 500)
+    private String returnReason;
+
     @Column(name = "cancel_reason", length = 500)
     private String cancelReason;
 

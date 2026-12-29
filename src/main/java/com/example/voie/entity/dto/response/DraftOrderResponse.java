@@ -30,6 +30,10 @@ public class DraftOrderResponse {
     private String extractionEngine;
     private Boolean needsManualReview;
     private Integer totalAmountVnd;
+    private String orderType;
+    private String exchangeFromOrderId;
+    private String exchangeFromOrderCode;
+    private String returnReason;
     private String cancelReason;
     private String cancelledBy;
     private LocalDateTime cancelledAt;

@@ -48,6 +48,12 @@ public class CreateDraftOrderRequest {
     @Size(max = 36)
     private String sourceConversationId;
 
+    @Size(max = 30)
+    private String orderType;
+
+    @Size(max = 36)
+    private String exchangeFromOrderId;
+
     @Valid
     @NotEmpty(message = "Items must not be empty")
     private List<DraftOrderItemRequest> items;

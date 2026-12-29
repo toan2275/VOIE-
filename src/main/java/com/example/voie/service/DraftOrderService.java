@@ -20,5 +20,7 @@ public interface DraftOrderService {
 
     DraftOrderResponse updateDraftOrder(String id, CreateDraftOrderRequest request);
 
+    DraftOrderResponse exchangeOrder(String originalOrderId, CreateDraftOrderRequest request);
+
     DraftOrderResponse reviewOrder(String id, ReviewOrderRequest request);
 }

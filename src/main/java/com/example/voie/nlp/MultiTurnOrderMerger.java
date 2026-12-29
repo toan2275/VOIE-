@@ -61,6 +61,10 @@ public class MultiTurnOrderMerger {
         String pendingStaffSlot = null;
         boolean cancelIntentDetected = false;
         EvidenceSpanResponse cancelEvidenceSpan = null;
+        boolean returnIntentDetected = false;
+        EvidenceSpanResponse returnEvidenceSpan = null;
+        boolean exchangeIntentDetected = false;
+        EvidenceSpanResponse exchangeEvidenceSpan = null;
         SpanSourceMode overallSpanMode = SpanSourceMode.ORIGINAL;
 
         for (int idx = 0; idx < inputs.size(); idx++) {
@@ -102,15 +106,28 @@ public class MultiTurnOrderMerger {
                 overallSpanMode = SpanSourceMode.NORMALIZED;
             }
 
-            boolean isOverrideIntent = OVERRIDE_CUE_PATTERN.matcher(analysis.originalText()).find();
+            boolean isOverrideIntent = analysis.exchangeIntentDetected()
+                    || OVERRIDE_CUE_PATTERN.matcher(analysis.originalText()).find();
             boolean isAddIntent = ADD_ITEM_CUE_PATTERN.matcher(analysis.originalText()).find() && !isOverrideIntent;
-            String turnIntent = analysis.cancelIntentDetected()
-                    ? "CANCEL_INTENT"
-                    : (isOverrideIntent ? "CHANGE_REQUEST" : (isAddIntent ? "ADD_ITEM" : "ORDER_INTENT"));
-
-            if (analysis.cancelIntentDetected()) {
+            String turnIntent;
+            if (analysis.returnIntentDetected()) {
+                turnIntent = "RETURN_INTENT";
+                returnIntentDetected = true;
+                returnEvidenceSpan = analysis.returnEvidenceSpan();
+                cancelIntentDetected = false;
+                cancelEvidenceSpan = null;
+            } else if (analysis.exchangeIntentDetected()) {
+                turnIntent = "EXCHANGE_INTENT";
+                exchangeIntentDetected = true;
+                exchangeEvidenceSpan = analysis.exchangeEvidenceSpan();
+                cancelIntentDetected = false;
+                cancelEvidenceSpan = null;
+            } else if (analysis.cancelIntentDetected()) {
+                turnIntent = "CANCEL_INTENT";
                 cancelIntentDetected = true;
                 cancelEvidenceSpan = analysis.cancelEvidenceSpan();
+            } else {
+                turnIntent = isOverrideIntent ? "CHANGE_REQUEST" : (isAddIntent ? "ADD_ITEM" : "ORDER_INTENT");
             }
 
             turnResponses.add(TurnExtractionResponse.builder()
@@ -180,8 +197,10 @@ public class MultiTurnOrderMerger {
         }
 
         Map<String, FieldResultResponse> mergedFields = buildMergedFields(lineItemsState, orderScalars);
-        String orderStatus = extractor.computeOverallOrderStatus(mergedFields, finalLines, cancelIntentDetected);
-        warnings = extractor.buildStandardWarnings(mergedFields, cancelIntentDetected, warnings);
+        String orderStatus = extractor.computeOverallOrderStatus(
+                mergedFields, finalLines, cancelIntentDetected, returnIntentDetected);
+        warnings = extractor.buildStandardWarnings(
+                mergedFields, cancelIntentDetected, returnIntentDetected, exchangeIntentDetected, warnings);
 
         return MultiTurnExtractResponse.builder()
                 .method(ExtractionMethod.M3_hybrid_ner_norm)
@@ -189,6 +208,10 @@ public class MultiTurnOrderMerger {
                 .orderStatus(orderStatus)
                 .cancelIntentDetected(cancelIntentDetected)
                 .cancelEvidenceSpan(cancelEvidenceSpan)
+                .returnIntentDetected(returnIntentDetected)
+                .returnEvidenceSpan(returnEvidenceSpan)
+                .exchangeIntentDetected(exchangeIntentDetected)
+                .exchangeEvidenceSpan(exchangeEvidenceSpan)
                 .estimatedTotalVnd(hasPricedLine ? totalKnownVnd : null)
                 .outOfStock(anyOutOfStock)
                 .turns(turnResponses)
@@ -240,6 +263,11 @@ public class MultiTurnOrderMerger {
         }
 
         if (slices.isEmpty()) {
+            if (analysis.exchangeIntentDetected() && !isAddIntent && !state.isEmpty()) {
+                MutableLineItem cleared = state.remove(state.size() - 1);
+                recordOverride(overrides, "ITEM", cleared.summary(),
+                        "Khách muốn đổi sang mẫu khác (chờ chọn mẫu)", turnId, analysis.originalText());
+            }
             return;
         }
         if (state.isEmpty()) {

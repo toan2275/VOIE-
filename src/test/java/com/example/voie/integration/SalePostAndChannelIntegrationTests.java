@@ -806,4 +806,55 @@ class SalePostAndChannelIntegrationTests extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.data.messages[?(@.sender_type == 'STAFF')].message_text")
                         .value(org.hamcrest.Matchers.hasItem(containsString("chưa có biến thể"))));
     }
+
+    @Test
+    @DisplayName("SalePost comments detect RETURN_INTENT and EXCHANGE_INTENT and link existing customer orders")
+    void salePostCommentsHandleReturnAndExchangeIntents() throws Exception {
+        String adminToken = loginAndGetAccessToken("admin", "Admin@123");
+
+        MvcResult postRes = performPost("/api/v1/posts", Map.of(
+                "post_code", "POST-RET-EXCH",
+                "platform", "INTERNAL",
+                "product_sku", "AT-01",
+                "title", "Áo thun cổ tròn test trả đổi",
+                "content", "Đủ màu Đen/Trắng size M/L giá 159k",
+                "price_vnd", 159000,
+                "auto_reply_enabled", true,
+                "auto_create_order_enabled", true,
+                "status", "PUBLISHED"
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        String postId = objectMapper.readTree(postRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        // 1. Customer orders AT-01 via comment -> draft order created
+        MvcResult cmtOrderRes = performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Mai Trả Đổi",
+                "comment_text", "Lấy 1 cái màu đen size L 0912333444 15 Cầu Giấy Hà Nội"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("ORDER_INTENT"))
+                .andExpect(jsonPath("$.data.draft_order_code").isNotEmpty())
+                .andReturn();
+        String orderCode = objectMapper.readTree(cmtOrderRes.getResponse().getContentAsString())
+                .path("data").path("draft_order_code").asText();
+
+        // 2. Customer comments to exchange to a different SKU (PL-01) -> EXCHANGE_INTENT + updates order without inheriting AT-01
+        performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Mai Trả Đổi",
+                "comment_text", "Cho em đổi sang áo polo cá sấu basic màu đen size L nhé shop"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("EXCHANGE_INTENT"))
+                .andExpect(jsonPath("$.data.draft_order_code").value(orderCode))
+                .andExpect(jsonPath("$.data.ai_reply_text", containsString(orderCode)));
+
+        // 3. Customer comments to return the order -> RETURN_INTENT + linked to same orderCode
+        performPost("/api/v1/posts/" + postId + "/comments", Map.of(
+                "author_name", "Mai Trả Đổi",
+                "comment_text", "Hàng bị lỗi cho em trả hàng hoàn đơn nha shop"
+        ), null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intent").value("RETURN_INTENT"))
+                .andExpect(jsonPath("$.data.draft_order_code").value(orderCode))
+                .andExpect(jsonPath("$.data.ai_reply_text", containsString(orderCode)));
+    }
 }

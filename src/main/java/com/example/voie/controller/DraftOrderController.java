@@ -80,6 +80,17 @@ public class DraftOrderController {
                 "Cập nhật thông tin đơn hàng thành công"));
     }
 
+    @PostMapping("/{id}/exchange")
+    @PreAuthorize("hasAuthority('PERM_ORDER_REVIEW') or hasAuthority('PERM_ORDER_CREATE')")
+    @Operation(summary = "Exchange an existing order to another model/variant (marks confirmed original RETURNED and creates exchange draft order)")
+    public ResponseEntity<BaseResponse<DraftOrderResponse>> exchangeOrder(
+            @PathVariable String id,
+            @Valid @RequestBody CreateDraftOrderRequest request) {
+        return ResponseEntity.ok(BaseResponse.success(
+                draftOrderService.exchangeOrder(id, request),
+                "Đã xử lý đổi đơn sang mẫu sản phẩm mới"));
+    }
+
     @PatchMapping("/{id}/review")
     @PreAuthorize("hasAuthority('PERM_ORDER_REVIEW')")
     @Operation(summary = "Confirm or reject a pending draft order")

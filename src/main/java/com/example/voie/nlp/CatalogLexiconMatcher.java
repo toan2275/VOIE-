@@ -343,7 +343,7 @@ public class CatalogLexiconMatcher {
                 for (LexiconEntry entry : bucket) {
                     boolean exact = windowAscii.equals(entry.asciiPhrase())
                             || (!windowCorrectedAscii.equals(windowAscii) && windowCorrectedAscii.equals(entry.asciiPhrase()));
-                    boolean fuzzy = !exact && isAllowedFuzzyMatch(windowAscii, entry.asciiPhrase());
+                    boolean fuzzy = !exact && !entry.outOfCatalog() && isAllowedFuzzyMatch(windowAscii, entry.asciiPhrase());
                     if (!exact && !fuzzy) {
                         continue;
                     }
@@ -502,6 +502,19 @@ public class CatalogLexiconMatcher {
                 return true;
             }
             if ("tat".equals(windowAscii) && !"tất".equals(rawNfcLower) && !"tat".equals(rawNfcLower)) {
+                return true;
+            }
+            if ((windowAscii.startsWith("giay") && "cau".equals(prevAscii))
+                    || ("giay".equals(windowAscii) && !"giày".equals(rawNfcLower) && !"giay".equals(rawNfcLower))) {
+                return true;
+            }
+            if (entry.asciiPhrase().startsWith("giay") && rawNfcLower.contains("giấy") && !rawNfcLower.contains("giày")) {
+                return true;
+            }
+            if ("dep".equals(windowAscii) && !"dép".equals(rawNfcLower) && !"dep".equals(rawNfcLower)) {
+                return true;
+            }
+            if ("dam".equals(windowAscii) && !"đầm".equals(rawNfcLower) && !"dam".equals(rawNfcLower)) {
                 return true;
             }
         }

@@ -337,7 +337,9 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
         Map<String, List<ProductVariant>> variantsBySku = loadVariantsForAdvice(activeProducts, adviceList);
         IntentAnalysis intent = classifyCustomerIntent(latestLookup, questionFocus, m3Extraction);
         List<String> missingFields = collectMissingAndAmbiguousFields(m3Extraction);
-        String summary = buildConversationSummary(request.getCustomerName(), adviceList, missingFields, intent, m3Extraction);
+        String summary = buildConversationSummary(request, adviceList, missingFields, intent, m3Extraction);
+        ConversationAiAssistResponse.ReferencedOrderContext referencedOrder = buildReferencedOrderContext(
+                request, intent, m3Extraction);
         ReplyDraft replyDraft = buildSuggestedReply(
                 request,
                 adviceList,
@@ -407,6 +409,7 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
                 .replyMode(replyDraft.mode())
                 .suggestedReply(finalReply)
                 .missingOrAmbiguousFields(missingFields)
+                .referencedOrder(referencedOrder)
                 .canAutoCreateOrder(false)
                 .roleBoundaryNote(ROLE_BOUNDARY_NOTE)
                 .providerUsed(providerUsed)
@@ -826,16 +829,26 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
             String latestLookup,
             QuestionFocus focus,
             MultiTurnExtractResponse m3) {
+        if (m3 != null && Boolean.TRUE.equals(m3.getReturnIntentDetected())) {
+            return new IntentAnalysis("RETURN_INTENT", "Khách yêu cầu trả hàng hoặc hoàn đơn đã đặt");
+        }
         if (m3 != null && Boolean.TRUE.equals(m3.getCancelIntentDetected())) {
             return new IntentAnalysis("CANCEL_INTENT", "Khách có ý định hủy hoặc ngừng đặt đơn");
+        }
+        if (m3 != null && Boolean.TRUE.equals(m3.getExchangeIntentDetected())) {
+            return new IntentAnalysis("EXCHANGE_INTENT", "Khách muốn đổi sang mẫu sản phẩm khác");
         }
         if (m3 != null && m3.getOverrideHistory() != null && !m3.getOverrideHistory().isEmpty() && !focus.hasSpecificQuestion()) {
             return new IntentAnalysis("CHANGE_REQUEST", "Khách thay đổi mẫu/màu/size hoặc thông tin giao hàng");
         }
         if (latestLookup.contains("huy don") || latestLookup.contains("khong lay nua")) {
-            if (!latestLookup.contains("dung huy") && !latestLookup.contains("khong huy")) {
+            if (!latestLookup.contains("dung huy") && !latestLookup.contains("khong huy")
+                    && !latestLookup.contains("doi sang") && !latestLookup.contains("mau khac")) {
                 return new IntentAnalysis("CANCEL_INTENT", "Khách có ý định hủy hoặc ngừng đặt đơn");
             }
+        }
+        if (latestLookup.contains("doi sang") || latestLookup.contains("mau khac") || latestLookup.contains("doi mau")) {
+            return new IntentAnalysis("EXCHANGE_INTENT", "Khách muốn đổi sang mẫu sản phẩm khác");
         }
         if (m3 != null && m3.getFields() != null) {
             FieldResultResponse itemField = m3.getFields().get("ITEM");
@@ -849,10 +862,62 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
         if (focus.asksAvailability() || focus.explicitQuestion()) {
             return new IntentAnalysis("PRODUCT_INQUIRY", "Khách đang hỏi thông tin sản phẩm, màu/size, giá hoặc tồn kho");
         }
-        if (latestLookup.contains("doi sang") || latestLookup.contains("sua lai") || latestLookup.contains("nham")) {
+        if (latestLookup.contains("sua lai") || latestLookup.contains("nham")) {
             return new IntentAnalysis("CHANGE_REQUEST", "Khách yêu cầu điều chỉnh lựa chọn sản phẩm/thông tin");
         }
         return new IntentAnalysis("ORDER_INTENT", "Khách đang trao đổi thông tin đặt mua sản phẩm");
+    }
+
+    private ConversationAiAssistResponse.ReferencedOrderContext buildReferencedOrderContext(
+            AssistConversationRequest request,
+            IntentAnalysis intent,
+            MultiTurnExtractResponse m3) {
+        if (!hasText(request.getExistingOrderCode()) && !hasText(request.getExistingOrderId())) {
+            return null;
+        }
+        String code = safeTrim(request.getExistingOrderCode());
+        String status = safeTrim(request.getExistingOrderStatus()).toUpperCase(Locale.ROOT);
+        String intentCode = intent != null ? intent.code() : "";
+        boolean hasNewItem = m3 != null && m3.getLineItems() != null && m3.getLineItems().stream()
+                .anyMatch(l -> l.getItemStatus() == FieldStatus.FOUND);
+
+        String suggestedAction = "NONE";
+        String actionLabel = null;
+        if ("RETURN_INTENT".equals(intentCode)) {
+            if ("PENDING_REVIEW".equals(status)) {
+                suggestedAction = "CANCEL_ORDER";
+                actionLabel = "Hủy đơn nháp #" + code;
+            } else if ("CONFIRMED".equals(status) || "RETURN_REQUESTED".equals(status)) {
+                suggestedAction = "MARK_RETURNED";
+                actionLabel = "Xác nhận trả hàng & hoàn tồn #" + code;
+            }
+        } else if ("CANCEL_INTENT".equals(intentCode)) {
+            if ("PENDING_REVIEW".equals(status) || "CONFIRMED".equals(status) || "RETURN_REQUESTED".equals(status)) {
+                suggestedAction = "CANCEL_ORDER";
+                actionLabel = "Hủy đơn #" + code;
+            }
+        } else if ("EXCHANGE_INTENT".equals(intentCode) || "CHANGE_REQUEST".equals(intentCode)) {
+            if ("PENDING_REVIEW".equals(status) && hasNewItem) {
+                suggestedAction = "UPDATE_ORDER";
+                actionLabel = "Cập nhật đơn #" + code + " sang mẫu mới";
+            } else if (("CONFIRMED".equals(status) || "RETURN_REQUESTED".equals(status)) && hasNewItem) {
+                suggestedAction = "EXCHANGE_ORDER";
+                actionLabel = "Trả #" + code + " & tạo đơn đổi mẫu mới";
+            }
+        }
+
+        return ConversationAiAssistResponse.ReferencedOrderContext.builder()
+                .orderId(request.getExistingOrderId())
+                .orderCode(request.getExistingOrderCode())
+                .status(request.getExistingOrderStatus())
+                .itemsSummary(request.getExistingOrderItemsSummary())
+                .customerName(request.getExistingCustomerName())
+                .phone(request.getExistingPhone())
+                .shippingAddress(request.getExistingShippingAddress())
+                .totalAmountVnd(request.getExistingTotalAmountVnd())
+                .suggestedAction(suggestedAction)
+                .actionLabel(actionLabel)
+                .build();
     }
 
     private List<String> collectMissingAndAmbiguousFields(MultiTurnExtractResponse m3) {
@@ -878,19 +943,33 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
     }
 
     private String buildConversationSummary(
-            String customerName,
+            AssistConversationRequest request,
             List<ProductAdviceItemResponse> advice,
             List<String> missing,
             IntentAnalysis intent,
             MultiTurnExtractResponse m3) {
-        String who = hasText(customerName) ? "Khách " + customerName.trim() : "Khách hàng";
+        String who = hasText(request.getCustomerName()) ? "Khách " + request.getCustomerName().trim() : "Khách hàng";
+        String refOrderPart = hasText(request.getExistingOrderCode())
+                ? " (liên quan đơn #" + request.getExistingOrderCode()
+                + (hasText(request.getExistingOrderItemsSummary()) ? ": " + request.getExistingOrderItemsSummary() : "") + ")"
+                : "";
         String itemDesc = advice.isEmpty()
                 ? "chưa xác định rõ mẫu áo SKU"
                 : advice.stream()
                         .map(a -> a.getProductName() + " (" + a.getSku() + ")")
                         .collect(Collectors.joining(", "));
+        if ("RETURN_INTENT".equals(intent.code())) {
+            return who + " yêu cầu trả hàng / hoàn đơn" + refOrderPart + "; cần nhân viên xác nhận trạng thái hoàn trả & tồn kho.";
+        }
         if ("CANCEL_INTENT".equals(intent.code())) {
-            return who + " báo muốn hủy/ngừng lấy đơn; cần nhân viên xác nhận lại trực tiếp.";
+            return who + " báo muốn hủy/ngừng lấy đơn" + refOrderPart + "; cần nhân viên xác nhận lại trực tiếp.";
+        }
+        if ("EXCHANGE_INTENT".equals(intent.code())) {
+            if (advice.isEmpty()) {
+                return who + " muốn đổi sang mẫu khác" + refOrderPart + "; đang cần gợi ý các mẫu áo còn hàng.";
+            }
+            return who + " muốn đổi" + refOrderPart + " sang " + itemDesc
+                    + (missing.isEmpty() ? " — đủ thông tin để tạo/cập nhật đơn đổi." : "; còn thiếu: " + String.join(", ", missing) + ".");
         }
         if (m3 != null && "READY".equals(m3.getOrderStatus()) && missing.isEmpty()) {
             String totalPart = m3.getEstimatedTotalVnd() != null ? ", tạm tính " + formatVnd(m3.getEstimatedTotalVnd()) : "";
@@ -915,9 +994,46 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
         String customerName = request.getCustomerName();
         String greet = hasText(customerName) ? "anh/chị " + customerName.trim() : "mình";
 
+        if ("RETURN_INTENT".equals(intent.code())) {
+            if (hasText(request.getExistingOrderCode())) {
+                String itemNote = hasText(request.getExistingOrderItemsSummary())
+                        ? " (" + request.getExistingOrderItemsSummary() + ")"
+                        : "";
+                if ("PENDING_REVIEW".equalsIgnoreCase(request.getExistingOrderStatus())) {
+                    return new ReplyDraft("RETURN_GUIDE",
+                            String.format("Dạ chào %s, đơn #%s%s hiện đang chờ duyệt và chưa xuất kho ạ. Em hỗ trợ hủy đơn này hoặc đổi sang mẫu khác theo ý mình ngay nhé ạ!",
+                                    greet, request.getExistingOrderCode(), itemNote));
+                }
+                return new ReplyDraft("RETURN_GUIDE",
+                        String.format("Dạ chào %s, shop đã tiếp nhận yêu cầu trả hàng cho đơn #%s%s ạ. Mình nhắn giúp em lý do/tình trạng sản phẩm (và giữ nguyên tem mác nếu còn) để nhân viên hỗ trợ hoàn trả hoặc đổi sang mẫu khác giúp mình sớm nhất nhé ạ!",
+                                greet, request.getExistingOrderCode(), itemNote));
+            }
+            return new ReplyDraft("RETURN_GUIDE",
+                    String.format("Dạ chào %s, shop đã tiếp nhận yêu cầu trả hàng của mình ạ. Anh/chị gửi giúp em mã đơn hàng hoặc SĐT đặt hàng để em kiểm tra và hỗ trợ hoàn trả cho mình ngay nhé ạ!",
+                            greet));
+        }
+
         if ("CANCEL_INTENT".equals(intent.code())) {
+            if (hasText(request.getExistingOrderCode())) {
+                return new ReplyDraft("CANCEL_CONFIRM",
+                        String.format("Dạ chào %s, em đã nhận được yêu cầu hủy đơn #%s của mình ạ. Em xin phép xác nhận lại lần nữa để cập nhật trạng thái đơn trên hệ thống nhé ạ!",
+                                greet, request.getExistingOrderCode()));
+            }
             return new ReplyDraft("CANCEL_CONFIRM",
                     String.format("Dạ chào %s, em đã nhận được yêu cầu hủy/ngưng đơn của mình ạ. Em xin phép xác nhận lại lần nữa để cập nhật trạng thái đơn trên hệ thống cho mình nhé ạ!", greet));
+        }
+
+        if ("EXCHANGE_INTENT".equals(intent.code()) && advice.isEmpty()) {
+            List<String> suggestions = findInStockProductSuggestions(activeProducts, allColors, null);
+            String suggText = suggestions.isEmpty()
+                    ? buildCategorySummaryText()
+                    : String.join(", ", suggestions);
+            String orderPrefix = hasText(request.getExistingOrderCode())
+                    ? "cho đơn #" + request.getExistingOrderCode() + " "
+                    : "";
+            return new ReplyDraft("EXCHANGE_GUIDE",
+                    String.format("Dạ chào %s, shop hỗ trợ đổi sang mẫu khác %sạ! Hiện bên em đang có sẵn các mẫu: %s. Mình thích mẫu nào và chọn màu/size giúp em để em kiểm tra tồn kho và lên đơn đổi ngay nhé ạ!",
+                            greet, orderPrefix, suggText));
         }
 
         if (m3 != null && m3.getFields() != null) {
@@ -1517,6 +1633,37 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
             Product postProduct,
             List<ProductVariant> postVariants) {
         return switch (context.intent() == null ? CommentIntent.GENERAL_CHAT : context.intent()) {
+            case CANCEL_INTENT -> {
+                String orderRef = hasText(context.existingOrderCode()) ? " #" + context.existingOrderCode() : "";
+                yield String.format(
+                        "Dạ chào %s, em đã ghi nhận yêu cầu hủy đơn%s của mình ạ. Nhân viên sẽ kiểm tra và cập nhật trạng thái đơn ngay giúp mình nhé ạ!",
+                        authorGreeting, orderRef);
+            }
+            case RETURN_INTENT -> {
+                String orderRef = hasText(context.existingOrderCode())
+                        ? " #" + context.existingOrderCode() + (hasText(context.existingOrderSummary()) ? " (" + context.existingOrderSummary() + ")" : "")
+                        : "";
+                yield String.format(
+                        "Dạ chào %s, shop đã tiếp nhận yêu cầu trả hàng cho đơn%s ạ. Mình nhắn qua inbox giúp em lý do/tình trạng sản phẩm hoặc SĐT đặt hàng để nhân viên hỗ trợ hoàn trả nhanh nhất nhé ạ!",
+                        authorGreeting, orderRef);
+            }
+            case EXCHANGE_INTENT -> {
+                String orderRef = hasText(context.existingOrderCode()) ? " cho đơn #" + context.existingOrderCode() : "";
+                String altSuggestions = context.alternativeProductSuggestions() != null && !context.alternativeProductSuggestions().isEmpty()
+                        ? " Bên em hiện còn sẵn: " + String.join(", ", context.alternativeProductSuggestions()) + "."
+                        : "";
+                if (hasText(context.productName()) && context.fields() != null
+                        && context.fields().get("ITEM") != null
+                        && context.fields().get("ITEM").getStatus() == FieldStatus.FOUND
+                        && hasText(context.draftOrderCode())) {
+                    yield String.format(
+                            "Dạ chào %s, shop đã ghi nhận yêu cầu đổi mẫu%s sang %s (đơn %s) ạ. Nhân viên sẽ xác nhận phân loại, tồn kho và lên đơn đổi giúp mình ngay nhé ạ!",
+                            authorGreeting, orderRef, context.fields().get("ITEM").getValue(), context.draftOrderCode());
+                }
+                yield String.format(
+                        "Dạ chào %s, shop hỗ trợ đổi sang mẫu khác%s ạ!%s Mình nhắn qua inbox hoặc bình luận tên mẫu áo, màu và size muốn đổi để nhân viên xử lý ngay cho mình nhé ạ!",
+                        authorGreeting, orderRef, altSuggestions);
+            }
             case OUT_OF_CATALOG -> String.format(
                     "Dạ chào %s, hiện VOIE chuyên các dòng áo và chưa kinh doanh mặt hàng này ạ. Mình tham khảo %s hoặc các mẫu áo khác của shop nhé ạ!",
                     authorGreeting, productLabel);
@@ -1754,6 +1901,17 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
 
         sb.append("[DỮ LIỆU THẬT TỪ HỆ THỐNG]\n");
         sb.append("- Tóm tắt: ").append(summary).append("\n");
+        if (hasText(request.getExistingOrderCode())) {
+            sb.append("- Đơn hàng trước đó của khách: #").append(request.getExistingOrderCode())
+                    .append(" (trạng thái: ").append(safeTrim(request.getExistingOrderStatus())).append(")");
+            if (hasText(request.getExistingOrderItemsSummary())) {
+                sb.append(" | SP: ").append(request.getExistingOrderItemsSummary());
+            }
+            if (hasText(request.getExistingPhone())) {
+                sb.append(" | SĐT: ").append(request.getExistingPhone());
+            }
+            sb.append("\n");
+        }
 
         if (hasText(request.getPostTitle()) || hasText(request.getPostContent())) {
             sb.append("- Bài đăng đang xem: ")
@@ -1826,6 +1984,17 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
         }
         if (context.availableSizes() != null && !context.availableSizes().isEmpty()) {
             sb.append("- Size còn bán: ").append(String.join("/", context.availableSizes())).append("\n");
+        }
+        if (hasText(context.existingOrderCode())) {
+            sb.append("- Đơn hàng liên kết của khách: #").append(context.existingOrderCode())
+                    .append(" (").append(safeTrim(context.existingOrderStatus())).append(")");
+            if (hasText(context.existingOrderSummary())) {
+                sb.append(" | SP: ").append(context.existingOrderSummary());
+            }
+            sb.append("\n");
+        }
+        if (context.alternativeProductSuggestions() != null && !context.alternativeProductSuggestions().isEmpty()) {
+            sb.append("- Gợi ý mẫu khác đang còn hàng: ").append(String.join(", ", context.alternativeProductSuggestions())).append("\n");
         }
         if (hasText(context.unavailableVariantReason())) {
             sb.append("- [TRẠNG THÁI TỒN KHO]: ").append(context.unavailableVariantReason()).append("\n");

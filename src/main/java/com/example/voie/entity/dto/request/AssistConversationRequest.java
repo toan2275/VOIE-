@@ -35,4 +35,20 @@ public class AssistConversationRequest {
     private String postContent;
 
     private Integer postPriceVnd;
+
+    private String existingOrderId;
+
+    private String existingOrderCode;
+
+    private String existingOrderStatus;
+
+    private String existingOrderItemsSummary;
+
+    private String existingCustomerName;
+
+    private String existingPhone;
+
+    private String existingShippingAddress;
+
+    private Integer existingTotalAmountVnd;
 }
