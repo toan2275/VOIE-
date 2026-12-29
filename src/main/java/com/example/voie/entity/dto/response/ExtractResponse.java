@@ -28,6 +28,10 @@ public class ExtractResponse {
     private String orderStatus;
     private Boolean cancelIntentDetected;
     private EvidenceSpanResponse cancelEvidenceSpan;
+    private Boolean returnIntentDetected;
+    private EvidenceSpanResponse returnEvidenceSpan;
+    private Boolean exchangeIntentDetected;
+    private EvidenceSpanResponse exchangeEvidenceSpan;
     private Integer estimatedTotalVnd;
     private Boolean outOfStock;
     private List<SpanItemResponse> spans;

@@ -24,8 +24,28 @@ public class ConversationAiAssistResponse {
     private String replyMode;
     private String suggestedReply;
     private List<String> missingOrAmbiguousFields;
+    private ReferencedOrderContext referencedOrder;
     private Boolean canAutoCreateOrder;
     private String roleBoundaryNote;
     private String providerUsed;
     private String fallbackReason;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public static class ReferencedOrderContext {
+        private String orderId;
+        private String orderCode;
+        private String status;
+        private String itemsSummary;
+        private String customerName;
+        private String phone;
+        private String shippingAddress;
+        private Integer totalAmountVnd;
+        private String suggestedAction;
+        private String actionLabel;
+    }
 }

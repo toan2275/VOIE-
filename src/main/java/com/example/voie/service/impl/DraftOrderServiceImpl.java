@@ -145,7 +145,8 @@ public class DraftOrderServiceImpl implements DraftOrderService {
 
         if (targetStatus == OrderStatus.CONFIRMED) {
             validateOrderReadyToConfirm(order);
-            boolean outOfStockWarning = deductInventoryOnConfirm(order);
+            boolean shouldDeduct = currentStatus == OrderStatus.PENDING_REVIEW;
+            boolean outOfStockWarning = shouldDeduct && deductInventoryOnConfirm(order);
             StringBuilder noteBuilder = new StringBuilder();
             if (isNonBlank(order.getOrderNote())) {
                 noteBuilder.append(order.getOrderNote().trim());
@@ -164,13 +165,31 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             }
             order.setOrderNote(noteBuilder.isEmpty() ? null : noteBuilder.toString());
             order.setNeedsManualReview(false);
-            customerService.recordConfirmedOrderCustomer(
-                    order.getPhone(),
-                    order.getCustomerName(),
-                    order.getShippingAddress()
-            );
+            if (shouldDeduct) {
+                customerService.recordConfirmedOrderCustomer(
+                        order.getPhone(),
+                        order.getCustomerName(),
+                        order.getShippingAddress()
+                );
+            }
+        } else if (targetStatus == OrderStatus.RETURN_REQUESTED) {
+            if (isNonBlank(request.getNote())) {
+                order.setReturnReason(trimToNull(request.getNote()));
+            }
+            order.setNeedsManualReview(true);
+        } else if (targetStatus == OrderStatus.RETURNED) {
+            if (currentStatus == OrderStatus.CONFIRMED || currentStatus == OrderStatus.RETURN_REQUESTED) {
+                restoreInventoryOnCancel(order);
+                customerService.revertConfirmedOrderCustomer(order.getPhone());
+            }
+            String reason = firstNonBlank(trimToNull(request.getNote()), order.getReturnReason());
+            order.setReturnReason(reason);
+            order.setCancelReason(reason);
+            order.setCancelledBy(actor);
+            order.setCancelledAt(now);
+            order.setNeedsManualReview(false);
         } else if (targetStatus == OrderStatus.CANCELLED) {
-            if (currentStatus == OrderStatus.CONFIRMED) {
+            if (currentStatus == OrderStatus.CONFIRMED || currentStatus == OrderStatus.RETURN_REQUESTED) {
                 restoreInventoryOnCancel(order);
                 customerService.revertConfirmedOrderCustomer(order.getPhone());
             }
@@ -208,15 +227,113 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         return draftOrderMapper.toResponse(saved);
     }
 
+    @Override
+    @Transactional
+    public DraftOrderResponse exchangeOrder(String originalOrderId, CreateDraftOrderRequest request) {
+        DraftOrder original = draftOrderRepository.findById(originalOrderId)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.ORD_001));
+        OrderStatus originalStatus = original.getStatus();
+
+        if (originalStatus == OrderStatus.PENDING_REVIEW) {
+            HitlFeedbackService.OrderEditSnapshot beforeSnapshot = hitlFeedbackService.snapshotOrder(original);
+            applyEditableOrderFields(original, request);
+            if (!isNonBlank(original.getCustomerName())) original.setCustomerName(beforeSnapshot.customerName());
+            if (!isNonBlank(original.getPhone())) original.setPhone(beforeSnapshot.phone());
+            if (!isNonBlank(original.getShippingAddress())) original.setShippingAddress(beforeSnapshot.shippingAddress());
+            original.setOrderType("EXCHANGE");
+            original.getItems().clear();
+            if (request.getEvidenceSpans() != null) {
+                original.getEvidenceSpans().clear();
+            }
+            populateItemsAndValidation(original, request);
+            DraftOrder saved = draftOrderRepository.save(original);
+            hitlFeedbackService.captureDraftOrderCorrection(beforeSnapshot, saved);
+            linkSourceConversation(request.getSourceConversationId(), saved);
+            auditLogService.record(
+                    "ORDER",
+                    "ORDER_EXCHANGE_UPDATE",
+                    "DraftOrder",
+                    saved.getId(),
+                    "Cập nhật đổi mẫu cho đơn chờ duyệt #" + saved.getOrderCode(),
+                    java.util.Map.of("order_code", saved.getOrderCode(), "status", originalStatus.name()),
+                    java.util.Map.of("order_code", saved.getOrderCode(), "order_type", "EXCHANGE")
+            );
+            return draftOrderMapper.toResponse(saved);
+        }
+
+        if (originalStatus != OrderStatus.CONFIRMED && originalStatus != OrderStatus.RETURN_REQUESTED) {
+            throw new BadRequestException(
+                    "Chỉ hỗ trợ đổi mẫu từ đơn hàng đang Chờ duyệt, Đã chốt hoặc Yêu cầu trả hàng.",
+                    ErrorCode.ORD_002
+            );
+        }
+
+        String actor = resolveActor();
+        LocalDateTime now = LocalDateTime.now();
+        restoreInventoryOnCancel(original);
+        customerService.revertConfirmedOrderCustomer(original.getPhone());
+
+        String exchangeReason = "Đổi sang mẫu sản phẩm mới";
+        original.setStatus(OrderStatus.RETURNED);
+        original.setReturnReason(exchangeReason);
+        original.setCancelReason(exchangeReason);
+        original.setCancelledBy(actor);
+        original.setCancelledAt(now);
+        original.setReviewedBy(actor);
+        original.setReviewedAt(now);
+        original.setNeedsManualReview(false);
+        draftOrderRepository.save(original);
+
+        CreateDraftOrderRequest exchangeReq = CreateDraftOrderRequest.builder()
+                .rawMessage(request.getRawMessage())
+                .customerName(firstNonBlank(trimToNull(request.getCustomerName()), original.getCustomerName()))
+                .phone(firstNonBlank(trimToNull(request.getPhone()), original.getPhone()))
+                .shippingAddress(firstNonBlank(trimToNull(request.getShippingAddress()), original.getShippingAddress()))
+                .deliveryTime(firstNonBlank(trimToNull(request.getDeliveryTime()), original.getDeliveryTime()))
+                .priceNote(trimToNull(request.getPriceNote()))
+                .orderNote(appendExchangeNote(request.getOrderNote(), original.getOrderCode()))
+                .extractionEngine(request.getExtractionEngine())
+                .sourceConversationId(request.getSourceConversationId())
+                .orderType("EXCHANGE")
+                .exchangeFromOrderId(original.getId())
+                .items(request.getItems())
+                .evidenceSpans(request.getEvidenceSpans())
+                .build();
+
+        DraftOrder newOrder = buildDraftOrderEntity(exchangeReq);
+        newOrder.setExchangeFromOrderId(original.getId());
+        newOrder.setExchangeFromOrderCode(original.getOrderCode());
+        newOrder.setOrderType("EXCHANGE");
+        DraftOrder savedNewOrder = draftOrderRepository.save(newOrder);
+
+        linkSourceConversation(request.getSourceConversationId(), savedNewOrder);
+        auditLogService.record(
+                "ORDER",
+                "ORDER_EXCHANGED",
+                "DraftOrder",
+                savedNewOrder.getId(),
+                "Đổi đơn #" + original.getOrderCode() + " sang đơn mới #" + savedNewOrder.getOrderCode(),
+                java.util.Map.of("original_order_code", original.getOrderCode(), "original_status", originalStatus.name()),
+                java.util.Map.of("new_order_code", savedNewOrder.getOrderCode(), "order_type", "EXCHANGE")
+        );
+        return draftOrderMapper.toResponse(savedNewOrder);
+    }
+
     private void syncLinkedConversationsOnOrderReview(DraftOrder order, OrderStatus targetStatus) {
         List<ConversationSession> linkedSessions = conversationSessionRepository.findByLinkedDraftOrder_Id(order.getId());
         if (linkedSessions.isEmpty()) {
             return;
         }
         for (ConversationSession session : linkedSessions) {
-            if (targetStatus == OrderStatus.CONFIRMED
+            if (targetStatus == OrderStatus.RETURN_REQUESTED) {
+                session.setStatus(ConversationStatus.OPEN);
+                int unread = session.getUnreadCount() != null ? session.getUnreadCount() : 0;
+                session.setUnreadCount(unread + 1);
+                conversationSessionRepository.save(session);
+            } else if (targetStatus == OrderStatus.CONFIRMED
                     || targetStatus == OrderStatus.REJECTED
-                    || targetStatus == OrderStatus.CANCELLED) {
+                    || targetStatus == OrderStatus.CANCELLED
+                    || targetStatus == OrderStatus.RETURNED) {
                 session.setStatus(ConversationStatus.CLOSED);
                 session.setUnreadCount(0);
                 conversationSessionRepository.save(session);
@@ -226,6 +343,12 @@ public class DraftOrderServiceImpl implements DraftOrderService {
 
     private DraftOrder buildDraftOrderEntity(CreateDraftOrderRequest request) {
         String normalizedPhone = normalizePhoneOrNull(request.getPhone());
+        String exchangeFromCode = null;
+        if (isNonBlank(request.getExchangeFromOrderId())) {
+            exchangeFromCode = draftOrderRepository.findById(request.getExchangeFromOrderId().trim())
+                    .map(DraftOrder::getOrderCode)
+                    .orElse(null);
+        }
         DraftOrder order = DraftOrder.builder()
                 .orderCode(generateUniqueOrderCode())
                 .rawMessage(request.getRawMessage().trim())
@@ -236,6 +359,9 @@ public class DraftOrderServiceImpl implements DraftOrderService {
                 .priceNote(trimToNull(request.getPriceNote()))
                 .orderNote(trimToNull(request.getOrderNote()))
                 .status(OrderStatus.PENDING_REVIEW)
+                .orderType(isNonBlank(request.getOrderType()) ? request.getOrderType().trim().toUpperCase(Locale.ROOT) : "STANDARD")
+                .exchangeFromOrderId(trimToNull(request.getExchangeFromOrderId()))
+                .exchangeFromOrderCode(exchangeFromCode)
                 .extractionEngine(isNonBlank(request.getExtractionEngine())
                         ? request.getExtractionEngine().trim()
                         : "M3_hybrid_ner_norm")
@@ -450,8 +576,13 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             case PENDING_REVIEW -> target == OrderStatus.CONFIRMED
                     || target == OrderStatus.REJECTED
                     || target == OrderStatus.CANCELLED;
-            case CONFIRMED -> target == OrderStatus.CANCELLED;
-            case REJECTED, CANCELLED -> false;
+            case CONFIRMED -> target == OrderStatus.CANCELLED
+                    || target == OrderStatus.RETURN_REQUESTED
+                    || target == OrderStatus.RETURNED;
+            case RETURN_REQUESTED -> target == OrderStatus.RETURNED
+                    || target == OrderStatus.CONFIRMED
+                    || target == OrderStatus.CANCELLED;
+            case RETURNED, REJECTED, CANCELLED -> false;
         };
         if (!allowed) {
             throw new BadRequestException(ErrorCode.ORD_002);
@@ -520,6 +651,26 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             return null;
         }
         return value.trim();
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (isNonBlank(v)) {
+                return v.trim();
+            }
+        }
+        return null;
+    }
+
+    private String appendExchangeNote(String note, String originalCode) {
+        String prefix = "Đổi mẫu từ đơn #" + originalCode;
+        if (!isNonBlank(note)) {
+            return prefix;
+        }
+        return note.contains(originalCode) ? note.trim() : prefix + " | " + note.trim();
     }
 
     private boolean isNonBlank(String value) {

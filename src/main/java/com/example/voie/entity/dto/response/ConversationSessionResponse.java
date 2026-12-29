@@ -30,6 +30,13 @@ public class ConversationSessionResponse {
     private String linkedDraftOrderId;
     private String linkedDraftOrderCode;
     private OrderStatus linkedDraftOrderStatus;
+    private String previousDraftOrderId;
+    private String previousDraftOrderCode;
+    private OrderStatus previousDraftOrderStatus;
+    private String previousOrderSummary;
+    private String previousCustomerName;
+    private String previousPhone;
+    private String previousShippingAddress;
     private Integer unreadCount;
     private String lastMessagePreview;
     private String aiSummary;
