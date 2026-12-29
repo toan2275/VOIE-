@@ -84,8 +84,13 @@ public class ExtractionServiceImpl implements ExtractionService {
         }
 
         String orderStatus = hybridExtractor.computeOverallOrderStatus(
-                analysis.fields(), lineItems, analysis.cancelIntentDetected());
-        warnings = hybridExtractor.buildStandardWarnings(analysis.fields(), analysis.cancelIntentDetected(), warnings);
+                analysis.fields(), lineItems, analysis.cancelIntentDetected(), analysis.returnIntentDetected());
+        warnings = hybridExtractor.buildStandardWarnings(
+                analysis.fields(),
+                analysis.cancelIntentDetected(),
+                analysis.returnIntentDetected(),
+                analysis.exchangeIntentDetected(),
+                warnings);
 
         return ExtractResponse.builder()
                 .inputText(analysis.targetText())
@@ -96,6 +101,10 @@ public class ExtractionServiceImpl implements ExtractionService {
                 .orderStatus(orderStatus)
                 .cancelIntentDetected(analysis.cancelIntentDetected())
                 .cancelEvidenceSpan(analysis.cancelEvidenceSpan())
+                .returnIntentDetected(analysis.returnIntentDetected())
+                .returnEvidenceSpan(analysis.returnEvidenceSpan())
+                .exchangeIntentDetected(analysis.exchangeIntentDetected())
+                .exchangeEvidenceSpan(analysis.exchangeEvidenceSpan())
                 .estimatedTotalVnd(hasPriced ? totalKnown : null)
                 .outOfStock(anyOutOfStock)
                 .spans(analysis.resolvedSpans())

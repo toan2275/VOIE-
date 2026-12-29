@@ -83,6 +83,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -425,11 +426,19 @@ public class SalePostServiceImpl implements SalePostService {
         CommentIntent intent = classifyCommentIntent(cleanComment, extract, parentComment);
 
         Map<String, FieldResultResponse> fieldsForContext = buildFieldsWithPostInheritance(post, intent, extract);
+        boolean isOrderOrExchangeNewItem = intent == CommentIntent.ORDER_INTENT
+                || (intent == CommentIntent.EXCHANGE_INTENT && isFieldFound(fieldsForContext, "ITEM"));
         DraftOrder mergeCandidate = intent == CommentIntent.ORDER_INTENT
                 ? findPendingOrderToMerge(post, parentComment, cleanExternalAuthorId, cleanAuthor)
-                : null;
-        VariantAvailabilityCheck variantCheck = intent == CommentIntent.ORDER_INTENT
-                ? evaluateOrderVariantAvailability(post, mergeCandidate, cleanComment, extract, fieldsForContext)
+                : findLatestAuthorOrderForPost(post, parentComment, cleanExternalAuthorId, cleanAuthor);
+
+        VariantAvailabilityCheck variantCheck = isOrderOrExchangeNewItem
+                ? evaluateOrderVariantAvailability(
+                        post,
+                        mergeCandidate != null && mergeCandidate.getStatus() == OrderStatus.PENDING_REVIEW ? mergeCandidate : null,
+                        cleanComment,
+                        extract,
+                        fieldsForContext)
                 : VariantAvailabilityCheck.ok();
 
         DraftOrder draftOrder = null;
@@ -444,6 +453,38 @@ public class SalePostServiceImpl implements SalePostService {
                     cleanComment,
                     extract
             );
+        } else if (intent == CommentIntent.EXCHANGE_INTENT
+                && isFieldFound(fieldsForContext, "ITEM")
+                && Boolean.TRUE.equals(post.getAutoCreateOrderEnabled())
+                && variantCheck.available()) {
+            if (mergeCandidate != null && mergeCandidate.getStatus() == OrderStatus.PENDING_REVIEW) {
+                draftOrder = createOrMergeDraftOrder(
+                        post,
+                        mergeCandidate,
+                        cleanAuthor,
+                        cleanExternalAuthorId,
+                        cleanComment,
+                        extract,
+                        true,
+                        null
+                );
+            } else {
+                draftOrder = createOrMergeDraftOrder(
+                        post,
+                        null,
+                        cleanAuthor,
+                        cleanExternalAuthorId,
+                        cleanComment,
+                        extract,
+                        false,
+                        mergeCandidate
+                );
+            }
+        } else if ((intent == CommentIntent.RETURN_INTENT
+                || intent == CommentIntent.CANCEL_INTENT
+                || intent == CommentIntent.EXCHANGE_INTENT)
+                && mergeCandidate != null) {
+            draftOrder = mergeCandidate;
         }
 
         PostComment comment = PostComment.builder()
@@ -458,7 +499,7 @@ public class SalePostServiceImpl implements SalePostService {
                 .intent(intent)
                 .build();
 
-        populateAiReplyAndSummary(comment, post, extract, fieldsForContext, draftOrder, effectiveLlm, variantCheck);
+        populateAiReplyAndSummary(comment, post, extract, fieldsForContext, draftOrder, mergeCandidate, effectiveLlm, variantCheck);
         PostComment saved = postCommentRepository.save(comment);
         return salePostCommentMapper.toCommentResponse(saved);
     }
@@ -753,16 +794,23 @@ public class SalePostServiceImpl implements SalePostService {
                 ? extract.getFields()
                 : Collections.emptyMap();
 
+        if (Boolean.TRUE.equals(extract.getReturnIntentDetected())) {
+            return CommentIntent.RETURN_INTENT;
+        }
+        if (Boolean.TRUE.equals(extract.getCancelIntentDetected())) {
+            return CommentIntent.CANCEL_INTENT;
+        }
+        if (Boolean.TRUE.equals(extract.getExchangeIntentDetected())) {
+            return CommentIntent.EXCHANGE_INTENT;
+        }
+
         boolean hasShirtInCatalog = isFieldFound(fields, "ITEM")
                 || containsAnyPhrase(asciiRaw, SHIRT_CUES)
                 || containsAnyPhrase(asciiNorm, SHIRT_CUES);
 
         boolean itemOutOfCatalog = fields.get("ITEM") != null
                 && fields.get("ITEM").getStatus() == FieldStatus.OUT_OF_CATALOG;
-        boolean hasNonShirtKeyword = containsAnyPhrase(asciiRaw, NON_SHIRT_CUES)
-                || containsAnyPhrase(asciiNorm, NON_SHIRT_CUES)
-                || NON_SHIRT_QUAN_PATTERN.matcher(asciiRaw).find()
-                || NON_SHIRT_QUAN_PATTERN.matcher(asciiNorm).find();
+        boolean hasNonShirtKeyword = hasNonShirtKeywordInComment(rawComment, asciiRaw, asciiNorm, fields);
 
         // BR-9.1 priority 1: Non-shirt products without any shirt catalog reference -> OUT_OF_CATALOG
         if ((itemOutOfCatalog || hasNonShirtKeyword) && !hasShirtInCatalog) {
@@ -851,6 +899,48 @@ public class SalePostServiceImpl implements SalePostService {
             }
         }
         return false;
+    }
+
+    private boolean hasNonShirtKeywordInComment(
+            String rawComment,
+            String asciiRaw,
+            String asciiNorm,
+            Map<String, FieldResultResponse> fields) {
+        String scrubbedRaw = scrubNonProductContext(asciiRaw, rawComment, fields);
+        String scrubbedNorm = scrubNonProductContext(asciiNorm, rawComment, fields);
+        return containsAnyPhrase(scrubbedRaw, NON_SHIRT_CUES)
+                || containsAnyPhrase(scrubbedNorm, NON_SHIRT_CUES)
+                || NON_SHIRT_QUAN_PATTERN.matcher(scrubbedRaw).find()
+                || NON_SHIRT_QUAN_PATTERN.matcher(scrubbedNorm).find();
+    }
+
+    private String scrubNonProductContext(
+            String asciiText,
+            String rawComment,
+            Map<String, FieldResultResponse> fields) {
+        if (!isNonBlank(asciiText)) {
+            return "";
+        }
+        String scrubbed = asciiText.replaceAll("\\bcau\\s+giay\\b", " ");
+        FieldResultResponse addrField = fields.get("ADDR");
+        if (addrField != null && isNonBlank(addrField.getValue())) {
+            String asciiAddr = TextUtils.normalizeLookup(addrField.getValue());
+            if (isNonBlank(asciiAddr) && scrubbed.contains(asciiAddr)) {
+                scrubbed = scrubbed.replace(asciiAddr, " ");
+            }
+        }
+        String rawLower = rawComment != null ? rawComment.toLowerCase(Locale.ROOT) : "";
+        if (rawLower.contains("giấy") && !rawLower.contains("giày")) {
+            scrubbed = scrubbed.replaceAll("\\bgiay\\b", " ");
+        }
+        if (rawLower.contains("đẹp") && !rawLower.contains("dép")) {
+            scrubbed = scrubbed.replaceAll("\\bdep\\b", " ");
+        }
+        if ((rawLower.contains("đảm") || rawLower.contains("đậm") || rawLower.contains("đấm"))
+                && !rawLower.contains("đầm")) {
+            scrubbed = scrubbed.replaceAll("\\bdam\\b", " ");
+        }
+        return scrubbed;
     }
 
     private boolean containsAnyPhrase(String ascii, List<String> phrases) {
@@ -950,6 +1040,18 @@ public class SalePostServiceImpl implements SalePostService {
             String authorExternalId,
             String rawComment,
             ExtractResponse extract) {
+        return createOrMergeDraftOrder(post, existingOrder, authorName, authorExternalId, rawComment, extract, false, null);
+    }
+
+    private DraftOrder createOrMergeDraftOrder(
+            SalePost post,
+            DraftOrder existingOrder,
+            String authorName,
+            String authorExternalId,
+            String rawComment,
+            ExtractResponse extract,
+            boolean replaceItemsOnMerge,
+            DraftOrder exchangeOriginOrder) {
 
         Map<String, FieldResultResponse> fields = extract.getFields() != null
                 ? extract.getFields()
@@ -967,13 +1069,28 @@ public class SalePostServiceImpl implements SalePostService {
         List<DraftOrderItemRequest> newItems = buildExtractedOrderItems(post, extract, fields);
 
         if (existingOrder == null) {
+            String inheritedCustomer = firstNonBlank(
+                    newCustomerName,
+                    exchangeOriginOrder != null ? exchangeOriginOrder.getCustomerName() : null);
+            String inheritedPhone = firstNonBlank(
+                    newPhone,
+                    exchangeOriginOrder != null ? exchangeOriginOrder.getPhone() : null);
+            String inheritedAddr = firstNonBlank(
+                    newAddress,
+                    exchangeOriginOrder != null ? exchangeOriginOrder.getShippingAddress() : null);
+            String orderNote = exchangeOriginOrder != null
+                    ? "Đổi mẫu từ đơn #" + exchangeOriginOrder.getOrderCode() + " (Bài đăng " + post.getPostCode() + ")"
+                    : "Nguồn: Bài đăng " + post.getPostCode();
+
             CreateDraftOrderRequest createRequest = CreateDraftOrderRequest.builder()
                     .rawMessage(truncate(rawComment, MAX_RAW_MESSAGE_LEN))
-                    .customerName(newCustomerName)
-                    .phone(newPhone)
-                    .shippingAddress(newAddress)
+                    .customerName(inheritedCustomer)
+                    .phone(inheritedPhone)
+                    .shippingAddress(inheritedAddr)
                     .deliveryTime(newDeliveryTime)
-                    .orderNote("Nguồn: Bài đăng " + post.getPostCode())
+                    .orderNote(orderNote)
+                    .orderType(exchangeOriginOrder != null ? "EXCHANGE" : "STANDARD")
+                    .exchangeFromOrderId(exchangeOriginOrder != null ? exchangeOriginOrder.getId() : null)
                     .extractionEngine(ExtractionMethod.M3_hybrid_ner_norm.name())
                     .items(newItems)
                     .evidenceSpans(buildSafeEvidenceSpans(rawComment, 0, extract))
@@ -1003,7 +1120,9 @@ public class SalePostServiceImpl implements SalePostService {
         String mergedTime = firstNonBlank(existingOrder.getDeliveryTime(), newDeliveryTime);
         String mergedCustomer = firstNonBlank(existingOrder.getCustomerName(), newCustomerName);
 
-        List<DraftOrderItemRequest> mergedItems = mergeOrderItems(existingOrder.getItems(), newItems);
+        List<DraftOrderItemRequest> mergedItems = replaceItemsOnMerge
+                ? newItems
+                : mergeOrderItems(existingOrder.getItems(), newItems);
         List<EvidenceSpanRequest> mergedSpans = new ArrayList<>();
         if (existingOrder.getEvidenceSpans() != null) {
             for (OrderEvidenceSpan oldSpan : existingOrder.getEvidenceSpans()) {
@@ -1068,6 +1187,35 @@ public class SalePostServiceImpl implements SalePostService {
                 if (isMergeableDraftOrder(match.getDraftOrder())) {
                     return match.getDraftOrder();
                 }
+            }
+        }
+        return null;
+    }
+
+    private DraftOrder findLatestAuthorOrderForPost(
+            SalePost post,
+            PostComment parentComment,
+            String authorExternalId,
+            String authorName) {
+        PostComment cursor = parentComment;
+        while (cursor != null) {
+            if (cursor.getDraftOrder() != null) {
+                return cursor.getDraftOrder();
+            }
+            cursor = cursor.getParentComment();
+        }
+        if (isNonBlank(authorExternalId)) {
+            List<PostComment> matches = postCommentRepository.findRecentOrderCommentsByExternalAuthor(
+                    post.getId(), authorExternalId.trim());
+            if (!matches.isEmpty() && matches.get(0).getDraftOrder() != null) {
+                return matches.get(0).getDraftOrder();
+            }
+        }
+        if (isNonBlank(authorName)) {
+            List<PostComment> matches = postCommentRepository.findRecentOrderCommentsByAuthorName(
+                    post.getId(), authorName.trim());
+            if (!matches.isEmpty() && matches.get(0).getDraftOrder() != null) {
+                return matches.get(0).getDraftOrder();
             }
         }
         return null;
@@ -1268,6 +1416,18 @@ public class SalePostServiceImpl implements SalePostService {
             DraftOrder draftOrder,
             LlmOptionsRequest effectiveLlm,
             VariantAvailabilityCheck variantCheck) {
+        populateAiReplyAndSummary(comment, post, extract, fieldsForContext, draftOrder, null, effectiveLlm, variantCheck);
+    }
+
+    private void populateAiReplyAndSummary(
+            PostComment comment,
+            SalePost post,
+            ExtractResponse extract,
+            Map<String, FieldResultResponse> fieldsForContext,
+            DraftOrder draftOrder,
+            DraftOrder existingReferenceOrder,
+            LlmOptionsRequest effectiveLlm,
+            VariantAvailabilityCheck variantCheck) {
         Product product = post.getProduct();
         List<String> availableColors = resolveAvailableColors(product);
         List<String> availableSizes = resolveAvailableSizes(product);
@@ -1295,6 +1455,12 @@ public class SalePostServiceImpl implements SalePostService {
                 ? variantCheck.availableVariantLabels()
                 : List.of();
 
+        DraftOrder refOrder = existingReferenceOrder != null ? existingReferenceOrder : draftOrder;
+        List<String> altProducts = comment.getIntent() == CommentIntent.EXCHANGE_INTENT
+                && !isFieldFound(fieldsForContext, "ITEM")
+                ? resolveAlternativeProductSuggestions(product)
+                : List.of();
+
         LlmAssistantService.CommentReplyContext context = new LlmAssistantService.CommentReplyContext(
                 post.getTitle(),
                 post.getContent(),
@@ -1311,7 +1477,11 @@ public class SalePostServiceImpl implements SalePostService {
                 availableColors,
                 availableSizes,
                 unavailableReason,
-                availableVariants
+                availableVariants,
+                refOrder != null ? refOrder.getOrderCode() : null,
+                refOrder != null && refOrder.getStatus() != null ? refOrder.getStatus().name() : null,
+                summarizeOrderForContext(refOrder),
+                altProducts
         );
 
         LlmAssistantService.CommentReplyGenerationResult replyResult =
@@ -1321,11 +1491,48 @@ public class SalePostServiceImpl implements SalePostService {
         comment.setAiProviderUsed(trimToNull(replyResult.providerUsed()));
         comment.setAiConfidenceNote(buildConfidenceNote(replyResult.fallbackReason(), draftOrder, missingOrAmbiguous, variantCheck));
 
-        if (comment.getIntent() == CommentIntent.ORDER_INTENT && draftOrder != null) {
+        if ((comment.getIntent() == CommentIntent.ORDER_INTENT || comment.getIntent() == CommentIntent.EXCHANGE_INTENT)
+                && draftOrder != null
+                && draftOrder.getStatus() == OrderStatus.PENDING_REVIEW) {
             comment.setReplyStatus(CommentReplyStatus.DRAFT_GENERATED);
         } else {
             comment.setReplyStatus(CommentReplyStatus.PENDING);
         }
+    }
+
+    private List<String> resolveAlternativeProductSuggestions(Product excludeProduct) {
+        String excludeSku = excludeProduct != null ? excludeProduct.getSku() : null;
+        List<String> out = new ArrayList<>();
+        for (Product p : productRepository.findAllActiveWithCategory()) {
+            if (excludeSku != null && excludeSku.equalsIgnoreCase(p.getSku())) {
+                continue;
+            }
+            int minPrice = productVariantRepository.findByProduct_IdOrderByVariantSkuAsc(p.getId()).stream()
+                    .filter(v -> Boolean.TRUE.equals(v.getActive()) && v.getStockQuantity() != null && v.getStockQuantity() > 0)
+                    .mapToInt(ProductVariant::getPriceVnd)
+                    .min()
+                    .orElse(0);
+            if (minPrice > 0) {
+                out.add(p.getName() + " (" + p.getSku() + ", từ " + String.format("%,d", minPrice).replace(',', '.') + "đ)");
+                if (out.size() >= 3) {
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private String summarizeOrderForContext(DraftOrder order) {
+        if (order == null || order.getItems() == null || order.getItems().isEmpty()) {
+            return null;
+        }
+        return order.getItems().stream()
+                .map(it -> (it.getQuantity() != null ? it.getQuantity() + "x " : "")
+                        + firstNonBlank(it.getRawProductText(), it.getSku(), "Sản phẩm")
+                        + (isNonBlank(it.getColor()) || isNonBlank(it.getSize())
+                        ? " (" + firstNonBlank(it.getColor(), "?") + "/" + firstNonBlank(it.getSize(), "?") + ")"
+                        : ""))
+                .collect(Collectors.joining(", "));
     }
 
     private List<String> resolveAvailableColors(Product product) {

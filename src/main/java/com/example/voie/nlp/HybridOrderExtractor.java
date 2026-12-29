@@ -134,6 +134,18 @@ public class HybridOrderExtractor {
             "(?<![\\p{L}\\p{N}])(hủy\\s+đơn(?:\\s+giúp\\s*(?:mình|em|tôi|shop))?|huỷ\\s+đơn(?:\\s+giúp\\s*(?:mình|em|tôi|shop))?|hủy\\s+giúp\\s*(?:mình|em|tôi)|huỷ\\s+giúp\\s*(?:mình|em|tôi)|không\\s+đặt\\s+nữa|ko\\s+đặt\\s+nữa|k\\s+đặt\\s+nữa|thôi\\s+không\\s+lấy\\s+nữa|thôi\\s+ko\\s+lấy\\s+nữa|không\\s+lấy\\s+nữa|ko\\s+lấy\\s+nữa|không\\s+mua\\s+nữa|ko\\s+mua\\s+nữa|bỏ\\s+đơn|hủy\\s+nhé|huỷ\\s+nhé)(?![\\p{L}\\p{N}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
+    private static final Pattern RETURN_POSITIVE_PATTERN = Pattern.compile(
+            "(?<![\\p{L}\\p{N}])(trả\\s+hàng|tra\\s+hang|trả\\s+lại\\s+hàng|tra\\s+lai\\s+hang|trả\\s+lại\\s+đơn|tra\\s+lai\\s+don|trả\\s+lại\\s+áo|tra\\s+lai\\s+ao|hoàn\\s+hàng|hoan\\s+hang|hoàn\\s+tiền|hoan\\s+tien|gửi\\s+trả|gui\\s+tra|muốn\\s+trả|muon\\s+tra|cho\\s+(?:em|mình|anh|chị|tôi)\\s+trả|đổi\\s+trả|doi\\s+tra|hàng\\s+bị\\s+lỗi|hang\\s+bi\\s+loi|hàng\\s+lỗi|hang\\s+loi|giao\\s+nhầm|giao\\s+sai)(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+    private static final Pattern RETURN_POLICY_ONLY_PATTERN = Pattern.compile(
+            "(?<![\\p{L}\\p{N}])(chính\\s+sách\\s+đổi\\s+trả|chinh\\s+sach\\s+doi\\s+tra|quy\\s+định\\s+đổi\\s+trả|quy\\s+dinh\\s+doi\\s+tra|có\\s+được\\s+đổi\\s+trả|co\\s+duoc\\s+doi\\s+tra|hỗ\\s+trợ\\s+đổi\\s+trả|ho\\s+tro\\s+doi\\s+tra|đổi\\s+trả\\s+thế\\s+nào|doi\\s+tra\\s+the\\s+nao|đổi\\s+trả\\s+như\\s+nào|doi\\s+tra\\s+nhu\\s+nao)(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+    private static final Pattern EXCHANGE_POSITIVE_PATTERN = Pattern.compile(
+            "(?<![\\p{L}\\p{N}])(đổi\\s+sang|doi\\s+sang|đổi\\s+qua|doi\\s+qua|đổi\\s+thành|doi\\s+thanh|đổi\\s+mẫu|doi\\s+mau|đổi\\s+áo\\s+khác|doi\\s+ao\\s+khac|đổi\\s+cái\\s+khác|doi\\s+cai\\s+khac|đặt\\s+sang\\s+mẫu|dat\\s+sang\\s+mau|đặt\\s+sang|dat\\s+sang|đặt\\s+lại\\s+mẫu|dat\\s+lai\\s+mau|lấy\\s+sang|lay\\s+sang|chuyển\\s+sang\\s+mẫu|chuyen\\s+sang\\s+mau|sang\\s+mẫu\\s+khác|sang\\s+mau\\s+khac|lấy\\s+mẫu\\s+khác|lay\\s+mau\\s+khac|lấy\\s+cái\\s+khác|lay\\s+cai\\s+khac|thay\\s+bằng|thay\\s+bang|đổi\\s+đơn\\s+sang|doi\\s+don\\s+sang)(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
     private static final Pattern CANCEL_NEGATION_BEFORE = Pattern.compile(
             "(đừng|dung|không|khong|ko|chưa|chua)\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
@@ -204,7 +216,11 @@ public class HybridOrderExtractor {
             FieldStatus matchedItemStatus,
             String matchedItemAmbiguousReason,
             boolean cancelIntentDetected,
-            EvidenceSpanResponse cancelEvidenceSpan
+            EvidenceSpanResponse cancelEvidenceSpan,
+            boolean returnIntentDetected,
+            EvidenceSpanResponse returnEvidenceSpan,
+            boolean exchangeIntentDetected,
+            EvidenceSpanResponse exchangeEvidenceSpan
     ) {
     }
 
@@ -311,8 +327,12 @@ public class HybridOrderExtractor {
 
         List<Candidate> finalNormCandidates = resolveOverlaps(secondPass);
 
-        // Cancel intent check (positive cues without negation)
-        EvidenceSpanResponse cancelSpan = detectCancelIntent(normText, safeRaw, spanMode, preprocess, turnId);
+        // Return, exchange & cancel intent checks (exchange takes priority over generic cancel phrase)
+        EvidenceSpanResponse returnSpan = detectReturnIntent(normText, safeRaw, spanMode, preprocess, turnId);
+        EvidenceSpanResponse exchangeSpan = detectCueEvidenceSpan(
+                EXCHANGE_POSITIVE_PATTERN, null, normText, safeRaw, spanMode, preprocess, turnId);
+        EvidenceSpanResponse cancelSpan = detectCancelIntent(
+                normText, safeRaw, spanMode, preprocess, turnId, exchangeSpan != null || returnSpan != null);
 
         // Project spans according to span_source_mode (BR-3.1)
         String spanTargetText = spanMode == SpanSourceMode.NORMALIZED ? normText : safeRaw;
@@ -386,7 +406,11 @@ public class HybridOrderExtractor {
                 itemCandidate != null ? itemCandidate.status() : FieldStatus.MISSING,
                 itemCandidate != null ? itemCandidate.ambiguousReason() : null,
                 cancelSpan != null,
-                cancelSpan
+                cancelSpan,
+                returnSpan != null,
+                returnSpan,
+                exchangeSpan != null,
+                exchangeSpan
         );
     }
 
@@ -500,6 +524,17 @@ public class HybridOrderExtractor {
             Map<String, FieldResultResponse> fields,
             List<LineOrderItemResponse> lineItems,
             boolean cancelIntentDetected) {
+        return computeOverallOrderStatus(fields, lineItems, cancelIntentDetected, false);
+    }
+
+    public String computeOverallOrderStatus(
+            Map<String, FieldResultResponse> fields,
+            List<LineOrderItemResponse> lineItems,
+            boolean cancelIntentDetected,
+            boolean returnIntentDetected) {
+        if (returnIntentDetected) {
+            return "RETURN_INTENT";
+        }
         if (cancelIntentDetected) {
             return "CANCEL_INTENT";
         }
@@ -522,7 +557,32 @@ public class HybridOrderExtractor {
             Map<String, FieldResultResponse> fields,
             boolean cancelIntentDetected,
             List<ExtractionWarningResponse> existing) {
+        return buildStandardWarnings(fields, cancelIntentDetected, false, false, existing);
+    }
+
+    public List<ExtractionWarningResponse> buildStandardWarnings(
+            Map<String, FieldResultResponse> fields,
+            boolean cancelIntentDetected,
+            boolean returnIntentDetected,
+            boolean exchangeIntentDetected,
+            List<ExtractionWarningResponse> existing) {
         List<ExtractionWarningResponse> warnings = new ArrayList<>(existing != null ? existing : List.of());
+        if (returnIntentDetected) {
+            warnings.add(ExtractionWarningResponse.builder()
+                    .field("RETURN_INTENT")
+                    .level("WARNING")
+                    .status(FieldStatus.AMBIGUOUS)
+                    .message("Khách hàng yêu cầu trả hàng / hoàn đơn — kiểm tra đơn liên kết để xác nhận hoàn trả & tồn kho.")
+                    .build());
+        }
+        if (exchangeIntentDetected) {
+            warnings.add(ExtractionWarningResponse.builder()
+                    .field("EXCHANGE_INTENT")
+                    .level("INFO")
+                    .status(FieldStatus.FOUND)
+                    .message("Khách hàng muốn đổi sang mẫu/phân loại khác — cập nhật đơn nháp hoặc tạo đơn đổi từ đơn cũ.")
+                    .build());
+        }
         if (cancelIntentDetected) {
             warnings.add(ExtractionWarningResponse.builder()
                     .field("CANCEL_INTENT")
@@ -565,18 +625,53 @@ public class HybridOrderExtractor {
         return f != null && f.getStatus() == FieldStatus.FOUND;
     }
 
-    private EvidenceSpanResponse detectCancelIntent(
+    private EvidenceSpanResponse detectReturnIntent(
             String normText,
             String rawText,
             SpanSourceMode spanMode,
             LlmPreprocessResponse preprocess,
             String turnId) {
-        Matcher matcher = CANCEL_POSITIVE_PATTERN.matcher(normText);
+        if (RETURN_POLICY_ONLY_PATTERN.matcher(normText).find()
+                && !normText.toLowerCase(Locale.ROOT).contains("muốn trả")
+                && !normText.toLowerCase(Locale.ROOT).contains("cho em trả")
+                && !normText.toLowerCase(Locale.ROOT).contains("cho mình trả")
+                && !normText.toLowerCase(Locale.ROOT).contains("trả lại đơn")) {
+            return null;
+        }
+        return detectCueEvidenceSpan(
+                RETURN_POSITIVE_PATTERN, CANCEL_NEGATION_BEFORE, normText, rawText, spanMode, preprocess, turnId);
+    }
+
+    private EvidenceSpanResponse detectCancelIntent(
+            String normText,
+            String rawText,
+            SpanSourceMode spanMode,
+            LlmPreprocessResponse preprocess,
+            String turnId,
+            boolean suppressedByReturnOrExchange) {
+        if (suppressedByReturnOrExchange) {
+            return null;
+        }
+        return detectCueEvidenceSpan(
+                CANCEL_POSITIVE_PATTERN, CANCEL_NEGATION_BEFORE, normText, rawText, spanMode, preprocess, turnId);
+    }
+
+    private EvidenceSpanResponse detectCueEvidenceSpan(
+            Pattern cuePattern,
+            Pattern negationBeforePattern,
+            String normText,
+            String rawText,
+            SpanSourceMode spanMode,
+            LlmPreprocessResponse preprocess,
+            String turnId) {
+        Matcher matcher = cuePattern.matcher(normText);
         while (matcher.find()) {
             int start = matcher.start();
-            String prefixWindow = normText.substring(Math.max(0, start - 15), start);
-            if (CANCEL_NEGATION_BEFORE.matcher(prefixWindow).find()) {
-                continue;
+            if (negationBeforePattern != null) {
+                String prefixWindow = normText.substring(Math.max(0, start - 15), start);
+                if (negationBeforePattern.matcher(prefixWindow).find()) {
+                    continue;
+                }
             }
             if (spanMode == SpanSourceMode.ORIGINAL && preprocess.getOffsetMap() != null) {
                 VietnameseTextNormalizer.OriginalSpan proj = normalizer.projectToOriginal(

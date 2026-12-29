@@ -70,6 +70,30 @@ public interface PostCommentRepository extends JpaRepository<PostComment, String
         @Query("""
                         SELECT c
                         FROM PostComment c
+                        JOIN FETCH c.draftOrder o
+                        WHERE c.salePost.id = :salePostId
+                          AND c.authorExternalId = :authorExternalId
+                        ORDER BY c.createdAt DESC
+                        """)
+        List<PostComment> findRecentOrderCommentsByExternalAuthor(
+                        @Param("salePostId") String salePostId,
+                        @Param("authorExternalId") String authorExternalId);
+
+        @Query("""
+                        SELECT c
+                        FROM PostComment c
+                        JOIN FETCH c.draftOrder o
+                        WHERE c.salePost.id = :salePostId
+                          AND LOWER(c.authorName) = LOWER(:authorName)
+                        ORDER BY c.createdAt DESC
+                        """)
+        List<PostComment> findRecentOrderCommentsByAuthorName(
+                        @Param("salePostId") String salePostId,
+                        @Param("authorName") String authorName);
+
+        @Query("""
+                        SELECT c
+                        FROM PostComment c
                         LEFT JOIN FETCH c.salePost sp
                         LEFT JOIN FETCH sp.product p
                         LEFT JOIN FETCH p.category

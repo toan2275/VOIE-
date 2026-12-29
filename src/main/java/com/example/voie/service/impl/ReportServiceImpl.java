@@ -103,7 +103,7 @@ public class ReportServiceImpl implements ReportService {
                 pendingCount++;
             } else if (status == OrderStatus.REJECTED) {
                 rejectedCount++;
-            } else if (status == OrderStatus.CANCELLED) {
+            } else if (status == OrderStatus.CANCELLED || status == OrderStatus.RETURNED) {
                 cancelledCount++;
             }
         }
@@ -210,7 +210,8 @@ public class ReportServiceImpl implements ReportService {
         long confirmedOrders = countByStatus(orders, OrderStatus.CONFIRMED);
         long pendingOrders = countByStatus(orders, OrderStatus.PENDING_REVIEW);
         long rejectedOrCancelled = countByStatus(orders, OrderStatus.REJECTED)
-                + countByStatus(orders, OrderStatus.CANCELLED);
+                + countByStatus(orders, OrderStatus.CANCELLED)
+                + countByStatus(orders, OrderStatus.RETURNED);
 
         long commentOrders = comments.stream()
                 .map(PostComment::getDraftOrder)
@@ -378,7 +379,9 @@ public class ReportServiceImpl implements ReportService {
         long totalPendingUnits = 0L;
 
         for (DraftOrder order : orders) {
-            if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.REJECTED) {
+            if (order.getStatus() == OrderStatus.CANCELLED
+                    || order.getStatus() == OrderStatus.REJECTED
+                    || order.getStatus() == OrderStatus.RETURNED) {
                 continue;
             }
             boolean isConfirmed = order.getStatus() == OrderStatus.CONFIRMED;

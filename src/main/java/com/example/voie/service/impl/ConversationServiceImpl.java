@@ -45,6 +45,7 @@ import com.example.voie.repository.CatalogColorRepository;
 import com.example.voie.repository.ConversationMessageRepository;
 import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.CustomerRepository;
+import com.example.voie.repository.DraftOrderRepository;
 import com.example.voie.repository.PostCommentRepository;
 import com.example.voie.repository.ProductRepository;
 import com.example.voie.repository.ProductVariantRepository;
@@ -85,6 +86,7 @@ public class ConversationServiceImpl implements ConversationService {
     private final ConversationSessionRepository conversationRepository;
     private final ConversationMessageRepository messageRepository;
     private final CustomerRepository customerRepository;
+    private final DraftOrderRepository draftOrderRepository;
     private final PostCommentRepository postCommentRepository;
     private final SalePostRepository salePostRepository;
     private final ProductRepository productRepository;
@@ -322,6 +324,7 @@ public class ConversationServiceImpl implements ConversationService {
 
         applyInheritedPostProductAndValidateVariants(session, turns, m3Extraction);
         SalePost inheritedPost = resolveInheritedPost(session);
+        DraftOrder referencedOrder = resolveReferencedOrder(session);
 
         ConversationAiAssistResponse llmAssist = llmAssistantService.assistConversation(
                 AssistConversationRequest.builder()
@@ -333,6 +336,18 @@ public class ConversationServiceImpl implements ConversationService {
                         .postTitle(inheritedPost != null ? inheritedPost.getTitle() : null)
                         .postContent(inheritedPost != null ? inheritedPost.getContent() : null)
                         .postPriceVnd(inheritedPost != null ? inheritedPost.getPriceVnd() : null)
+                        .existingOrderId(referencedOrder != null ? referencedOrder.getId() : null)
+                        .existingOrderCode(referencedOrder != null ? referencedOrder.getOrderCode() : null)
+                        .existingOrderStatus(referencedOrder != null && referencedOrder.getStatus() != null
+                                ? referencedOrder.getStatus().name()
+                                : null)
+                        .existingOrderItemsSummary(referencedOrder != null
+                                ? conversationMapper.summarizeOrder(referencedOrder)
+                                : null)
+                        .existingCustomerName(referencedOrder != null ? referencedOrder.getCustomerName() : null)
+                        .existingPhone(referencedOrder != null ? referencedOrder.getPhone() : null)
+                        .existingShippingAddress(referencedOrder != null ? referencedOrder.getShippingAddress() : null)
+                        .existingTotalAmountVnd(referencedOrder != null ? referencedOrder.getTotalAmountVnd() : null)
                         .build(),
                 m3Extraction
         );
@@ -796,7 +811,10 @@ public class ConversationServiceImpl implements ConversationService {
                 ? new ArrayList<>(m3Extraction.getLineItems())
                 : new ArrayList<>();
 
-        if ((currentItem == null || currentItem.getStatus() != FieldStatus.FOUND)
+        boolean blockPostInheritance = Boolean.TRUE.equals(m3Extraction.getReturnIntentDetected())
+                || Boolean.TRUE.equals(m3Extraction.getExchangeIntentDetected());
+        if (!blockPostInheritance
+                && (currentItem == null || currentItem.getStatus() != FieldStatus.FOUND)
                 && (currentItem == null || currentItem.getStatus() != FieldStatus.OUT_OF_CATALOG)
                 && resolvedSku != null && resolvedName != null) {
             fields.put("ITEM", FieldResultResponse.builder()
@@ -1015,6 +1033,23 @@ public class ConversationServiceImpl implements ConversationService {
         return null;
     }
 
+    private DraftOrder resolveReferencedOrder(ConversationSession session) {
+        if (session == null) {
+            return null;
+        }
+        if (session.getLinkedDraftOrder() != null) {
+            return session.getLinkedDraftOrder();
+        }
+        if (session.getPreviousDraftOrder() != null) {
+            return session.getPreviousDraftOrder();
+        }
+        if (session.getCustomer() != null && session.getCustomer().getPhone() != null) {
+            return draftOrderRepository.findTopByPhoneOrderByCreatedAtDesc(session.getCustomer().getPhone())
+                    .orElse(null);
+        }
+        return null;
+    }
+
     private DraftOrderItem resolveLinkedOrderFirstItem(ConversationSession session) {
         DraftOrder order = session.getLinkedDraftOrder();
         if (order == null || isTerminalOrder(order) || order.getItems() == null || order.getItems().isEmpty()) {
@@ -1157,12 +1192,15 @@ public class ConversationServiceImpl implements ConversationService {
         if (previousOrder != null) {
             String statusText = switch (previousOrder.getStatus()) {
                 case CONFIRMED -> "Đã chốt đơn";
+                case RETURN_REQUESTED -> "Yêu cầu trả hàng";
+                case RETURNED -> "Đã trả hàng";
                 case CANCELLED -> "Đã hủy đơn";
                 case REJECTED -> "Đã từ chối";
                 case PENDING_REVIEW -> "Trước đó";
             };
             dividerText = String.format("Đơn #%s (%s) đã kết thúc — bắt đầu lượt tư vấn / đơn hàng mới.",
                     previousOrder.getOrderCode(), statusText);
+            session.setPreviousDraftOrder(previousOrder);
         } else {
             dividerText = "Bắt đầu lượt tư vấn / đơn hàng mới.";
         }

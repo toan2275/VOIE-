@@ -3,13 +3,16 @@ package com.example.voie.mapper;
 import com.example.voie.entity.ConversationMessage;
 import com.example.voie.entity.ConversationSession;
 import com.example.voie.entity.DraftOrder;
+import com.example.voie.entity.DraftOrderItem;
 import com.example.voie.entity.dto.response.ConversationMessageResponse;
 import com.example.voie.entity.dto.response.ConversationSessionResponse;
 import com.example.voie.entity.enums.ConversationStatus;
 import com.example.voie.entity.enums.OrderStatus;
+import org.hibernate.Hibernate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Maps conversation entities and linked draft order states to API response DTOs.
@@ -21,6 +24,8 @@ public class ConversationMapper {
             ConversationSession session,
             List<ConversationMessageResponse> messages) {
         DraftOrder linkedOrder = session.getLinkedDraftOrder();
+        DraftOrder previousOrder = session.getPreviousDraftOrder();
+        DraftOrder referenceOrder = linkedOrder != null ? linkedOrder : previousOrder;
         return ConversationSessionResponse.builder()
                 .id(session.getId())
                 .channel(session.getChannel())
@@ -32,6 +37,13 @@ public class ConversationMapper {
                 .linkedDraftOrderId(linkedOrder != null ? linkedOrder.getId() : null)
                 .linkedDraftOrderCode(linkedOrder != null ? linkedOrder.getOrderCode() : null)
                 .linkedDraftOrderStatus(linkedOrder != null ? linkedOrder.getStatus() : null)
+                .previousDraftOrderId(previousOrder != null ? previousOrder.getId() : null)
+                .previousDraftOrderCode(previousOrder != null ? previousOrder.getOrderCode() : null)
+                .previousDraftOrderStatus(previousOrder != null ? previousOrder.getStatus() : null)
+                .previousOrderSummary(summarizeOrder(referenceOrder))
+                .previousCustomerName(referenceOrder != null ? referenceOrder.getCustomerName() : null)
+                .previousPhone(referenceOrder != null ? referenceOrder.getPhone() : null)
+                .previousShippingAddress(referenceOrder != null ? referenceOrder.getShippingAddress() : null)
                 .unreadCount(session.getUnreadCount())
                 .lastMessagePreview(session.getLastMessagePreview())
                 .aiSummary(session.getAiSummary())
@@ -42,6 +54,40 @@ public class ConversationMapper {
                 .lastMessageAt(session.getLastMessageAt())
                 .messages(messages)
                 .build();
+    }
+
+    public String summarizeOrder(DraftOrder order) {
+        if (order == null) {
+            return null;
+        }
+        if (!Hibernate.isInitialized(order.getItems()) && order.getItems() == null) {
+            return "#" + order.getOrderCode();
+        }
+        try {
+            List<DraftOrderItem> items = order.getItems();
+            if (items == null || items.isEmpty()) {
+                return "#" + order.getOrderCode();
+            }
+            return items.stream()
+                    .map(it -> {
+                        StringBuilder sb = new StringBuilder();
+                        if (it.getQuantity() != null && it.getQuantity() > 0) {
+                            sb.append(it.getQuantity()).append("x ");
+                        }
+                        sb.append(it.getRawProductText() != null ? it.getRawProductText() : (it.getSku() != null ? it.getSku() : "Sản phẩm"));
+                        if (it.getColor() != null || it.getSize() != null) {
+                            sb.append(" (")
+                                    .append(it.getColor() != null ? it.getColor() : "?")
+                                    .append("/")
+                                    .append(it.getSize() != null ? it.getSize() : "?")
+                                    .append(")");
+                        }
+                        return sb.toString();
+                    })
+                    .collect(Collectors.joining(", "));
+        } catch (Exception ex) {
+            return "#" + order.getOrderCode();
+        }
     }
 
     public ConversationMessageResponse toMessageResponse(ConversationMessage msg) {
@@ -64,7 +110,8 @@ public class ConversationMapper {
         }
         return switch (order.getStatus()) {
             case PENDING_REVIEW -> ConversationStatus.CONVERTED_TO_ORDER;
-            case CONFIRMED, REJECTED -> ConversationStatus.CLOSED;
+            case RETURN_REQUESTED -> ConversationStatus.OPEN;
+            case CONFIRMED, REJECTED, RETURNED -> ConversationStatus.CLOSED;
             case CANCELLED -> ConversationStatus.IN_PROGRESS;
         };
     }
@@ -81,6 +128,7 @@ public class ConversationMapper {
         }
         return order.getStatus() == OrderStatus.CONFIRMED
                 || order.getStatus() == OrderStatus.REJECTED
-                || order.getStatus() == OrderStatus.CANCELLED;
+                || order.getStatus() == OrderStatus.CANCELLED
+                || order.getStatus() == OrderStatus.RETURNED;
     }
 }

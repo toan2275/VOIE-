@@ -32,7 +32,11 @@ public interface LlmAssistantService {
             List<String> availableColors,
             List<String> availableSizes,
             String unavailableVariantReason,
-            List<String> availableVariants
+            List<String> availableVariants,
+            String existingOrderCode,
+            String existingOrderStatus,
+            String existingOrderSummary,
+            List<String> alternativeProductSuggestions
     ) {
         public CommentReplyContext(
                 String postTitle,
@@ -51,7 +55,31 @@ public interface LlmAssistantService {
                 List<String> availableSizes) {
             this(postTitle, postContent, postPriceVnd, productSku, productName, authorName,
                     rawCommentText, normalizedCommentText, intent, fields, missingOrAmbiguousFields,
-                    draftOrderCode, availableColors, availableSizes, null, List.of());
+                    draftOrderCode, availableColors, availableSizes, null, List.of(),
+                    null, null, null, List.of());
+        }
+
+        public CommentReplyContext(
+                String postTitle,
+                String postContent,
+                Integer postPriceVnd,
+                String productSku,
+                String productName,
+                String authorName,
+                String rawCommentText,
+                String normalizedCommentText,
+                CommentIntent intent,
+                Map<String, FieldResultResponse> fields,
+                List<String> missingOrAmbiguousFields,
+                String draftOrderCode,
+                List<String> availableColors,
+                List<String> availableSizes,
+                String unavailableVariantReason,
+                List<String> availableVariants) {
+            this(postTitle, postContent, postPriceVnd, productSku, productName, authorName,
+                    rawCommentText, normalizedCommentText, intent, fields, missingOrAmbiguousFields,
+                    draftOrderCode, availableColors, availableSizes, unavailableVariantReason, availableVariants,
+                    null, null, null, List.of());
         }
     }
 

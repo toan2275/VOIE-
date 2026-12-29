@@ -53,6 +53,10 @@ public class ConversationSession extends BaseEntity {
     @JoinColumn(name = "linked_draft_order_id")
     private DraftOrder linkedDraftOrder;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "previous_draft_order_id")
+    private DraftOrder previousDraftOrder;
+
     @Column(name = "last_message_at")
     private LocalDateTime lastMessageAt;
 

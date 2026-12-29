@@ -39,4 +39,8 @@ public interface DraftOrderRepository extends JpaRepository<DraftOrder, String> 
     long countByOrderCodeStartingWith(String prefix);
 
     long countByStatus(OrderStatus status);
+
+    java.util.Optional<DraftOrder> findTopByPhoneOrderByCreatedAtDesc(String phone);
+
+    java.util.Optional<DraftOrder> findTopByPhoneAndStatusInOrderByCreatedAtDesc(String phone, List<OrderStatus> statuses);
 }

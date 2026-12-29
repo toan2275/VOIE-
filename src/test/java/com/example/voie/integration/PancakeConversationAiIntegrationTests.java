@@ -346,4 +346,142 @@ class PancakeConversationAiIntegrationTests extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.data.m3_extraction.line_items[0].QTY").value(1))
                 .andExpect(jsonPath("$.data.m3_extraction.estimated_total_vnd").value(159000));
     }
+
+    @Test
+    @DisplayName("AI handles post-order RETURN_INTENT and EXCHANGE_INTENT to different model with inventory restoration")
+    void postOrderReturnAndExchangeToDifferentModelFlow() throws Exception {
+        String adminToken = loginAndGetAccessToken("admin", "Admin@123");
+
+        // 1. Create initial conversation and confirm 1 AK-01-BLACK-L (stock drops 19 -> 18)
+        MvcResult convRes = performPost("/api/v1/conversations-inbox", Map.of(
+                "channel", "PANCAKE",
+                "customer_name", "Phạm Gia Huy",
+                "initial_message", "Đặt 1 áo khoác dù gió 2 lớp màu đen size L giao 88 Lê Lợi Hà Nội 0987111222"
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        String convId = objectMapper.readTree(convRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        MvcResult order1Res = performPost("/api/v1/orders", Map.of(
+                "raw_message", "Đặt 1 áo khoác dù gió 2 lớp màu đen size L giao 88 Lê Lợi Hà Nội 0987111222",
+                "customer_name", "Phạm Gia Huy",
+                "phone", "0987111222",
+                "shipping_address", "88 Lê Lợi Hà Nội",
+                "source_conversation_id", convId,
+                "items", List.of(Map.of(
+                        "sku", "AK-01",
+                        "raw_product_text", "Áo khoác dù gió 2 lớp",
+                        "color", "Đen",
+                        "size", "L",
+                        "quantity", 1,
+                        "unit_price_vnd", 359000
+                ))
+        ), adminToken).andExpect(status().isCreated()).andReturn();
+        JsonNode order1Json = objectMapper.readTree(order1Res.getResponse().getContentAsString()).path("data");
+        String order1Id = order1Json.path("id").asText();
+        String order1Code = order1Json.path("order_code").asText();
+
+        performPatch("/api/v1/orders/" + order1Id + "/review", Map.of("status", "CONFIRMED"), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"));
+
+        // Verify AK-01-BLACK-L stock deducted to 18
+        performGet("/api/v1/catalog/variants/AK-01", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.variant_sku == 'AK-01-BLACK-L')].stock_quantity")
+                        .value(org.hamcrest.Matchers.hasItem(18)));
+
+        // 2. Customer comes back asking to exchange without specifying new model yet -> EXCHANGE_INTENT + EXCHANGE_GUIDE
+        performPost("/api/v1/conversations-inbox/" + convId + "/messages", Map.of(
+                "sender_type", "CUSTOMER",
+                "message_text", "Shop ơi đơn này mình muốn đổi sang mẫu khác"
+        ), adminToken).andExpect(status().isCreated());
+
+        performPost("/api/v1/conversations-inbox/" + convId + "/ai-assist", Map.of("use_llm", false), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conversation.previous_draft_order_code").value(order1Code))
+                .andExpect(jsonPath("$.data.m3_extraction.exchange_intent_detected").value(true))
+                .andExpect(jsonPath("$.data.llm_assist.understood_intent").value("EXCHANGE_INTENT"))
+                .andExpect(jsonPath("$.data.llm_assist.reply_mode").value("EXCHANGE_GUIDE"))
+                .andExpect(jsonPath("$.data.llm_assist.referenced_order.order_code").value(order1Code))
+                .andExpect(jsonPath("$.data.llm_assist.suggested_reply", containsString(order1Code)));
+
+        // 3. Customer explicitly rejects old model & switches to PL-01 BLACK L -> cancel_intent MUST stay false, action = EXCHANGE_ORDER
+        performPost("/api/v1/conversations-inbox/" + convId + "/messages", Map.of(
+                "sender_type", "CUSTOMER",
+                "message_text", "Thôi không lấy áo khoác nữa, đổi sang 1 áo polo cá sấu basic màu đen size L nhé"
+        ), adminToken).andExpect(status().isCreated());
+
+        performPost("/api/v1/conversations-inbox/" + convId + "/ai-assist", Map.of("use_llm", false), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.m3_extraction.exchange_intent_detected").value(true))
+                .andExpect(jsonPath("$.data.m3_extraction.cancel_intent_detected").value(false))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].sku").value("PL-01"))
+                .andExpect(jsonPath("$.data.m3_extraction.line_items[0].unit_price_vnd").value(219000))
+                .andExpect(jsonPath("$.data.llm_assist.referenced_order.suggested_action").value("EXCHANGE_ORDER"))
+                .andExpect(jsonPath("$.data.llm_assist.referenced_order.phone").value("0987111222"));
+
+        // 4. Operator executes 1-click exchange -> order1 becomes RETURNED (AK-01 stock restored to 19), new EXCHANGE order created
+        MvcResult exchangeRes = performPost("/api/v1/orders/" + order1Id + "/exchange", Map.of(
+                "raw_message", "Thôi không lấy áo khoác nữa, đổi sang 1 áo polo cá sấu basic màu đen size L nhé",
+                "source_conversation_id", convId,
+                "items", List.of(Map.of(
+                        "sku", "PL-01",
+                        "raw_product_text", "Áo polo cá sấu basic",
+                        "color", "Đen",
+                        "size", "L",
+                        "quantity", 1,
+                        "unit_price_vnd", 219000
+                ))
+        ), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.order_type").value("EXCHANGE"))
+                .andExpect(jsonPath("$.data.exchange_from_order_code").value(order1Code))
+                .andExpect(jsonPath("$.data.phone").value("0987111222"))
+                .andExpect(jsonPath("$.data.status").value("PENDING_REVIEW"))
+                .andReturn();
+        String order2Id = objectMapper.readTree(exchangeRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        performGet("/api/v1/orders/" + order1Id, adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RETURNED"));
+
+        performGet("/api/v1/catalog/variants/AK-01", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.variant_sku == 'AK-01-BLACK-L')].stock_quantity")
+                        .value(org.hamcrest.Matchers.hasItem(19)));
+
+        // 5. Confirm order2 (PL-01 stock 26 -> 25), then test RETURN_INTENT -> RETURN_REQUESTED -> RETURNED (restores 25 -> 26)
+        performPatch("/api/v1/orders/" + order2Id + "/review", Map.of("status", "CONFIRMED"), adminToken)
+                .andExpect(status().isOk());
+
+        performPost("/api/v1/conversations-inbox/" + convId + "/messages", Map.of(
+                "sender_type", "CUSTOMER",
+                "message_text", "Áo polo này mình mặc rộng quá, cho mình trả hàng hoàn lại đơn nhé"
+        ), adminToken).andExpect(status().isCreated());
+
+        performPost("/api/v1/conversations-inbox/" + convId + "/ai-assist", Map.of("use_llm", false), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.m3_extraction.return_intent_detected").value(true))
+                .andExpect(jsonPath("$.data.llm_assist.understood_intent").value("RETURN_INTENT"))
+                .andExpect(jsonPath("$.data.llm_assist.reply_mode").value("RETURN_GUIDE"))
+                .andExpect(jsonPath("$.data.llm_assist.referenced_order.suggested_action").value("MARK_RETURNED"));
+
+        performPatch("/api/v1/orders/" + order2Id + "/review", Map.of(
+                "status", "RETURN_REQUESTED",
+                "note", "Áo rộng"
+        ), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RETURN_REQUESTED"));
+
+        performPatch("/api/v1/orders/" + order2Id + "/review", Map.of(
+                "status", "RETURNED",
+                "note", "Đã nhận hàng hoàn về kho"
+        ), adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RETURNED"));
+
+        performGet("/api/v1/catalog/variants/PL-01", adminToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.variant_sku == 'PL-01-BLACK-L')].stock_quantity")
+                        .value(org.hamcrest.Matchers.hasItem(26)));
+    }
 }
