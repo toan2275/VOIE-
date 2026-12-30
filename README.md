@@ -1,7 +1,7 @@
 # VOIE Backend (Spring Boot + Pancake AI + M3 Hybrid Extraction)
 
 ## Mô tả
-Backend Spring Boot cho **VOIE Portal**, tổ chức theo kiến trúc Layered Monolith chuẩn **WH-BE (WareHouseSystem-BE)**, với **VOIE – Pancake AI (`/workbench`)** là module trung tâm kết nối Hội thoại Pancake, Trợ lý LLM & CSKH, AI trích xuất M3 và Đơn hàng nháp HITL:
+Backend Spring Boot cho **VOIE Portal**, tổ chức theo kiến trúc Layered Monolith , với **VOIE – Pancake AI (`/workbench`)** là module trung tâm kết nối Hội thoại Pancake, Trợ lý LLM & CSKH, AI trích xuất M3 và Đơn hàng nháp HITL:
 
 - **Các module hoạt động đầy đủ**:
   - **Auth + RBAC + Rate Limiting**: JWT Stateless (`/login`, `/logout` kèm blacklist Redis, `/refresh-token`, `/register`, `/change-password`, `/my-permissions`, `@PreAuthorize`, Bucket4j + Redisson).
