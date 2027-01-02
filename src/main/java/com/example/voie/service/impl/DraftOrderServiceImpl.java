@@ -28,7 +28,6 @@ import com.example.voie.security.SecurityUtils;
 import com.example.voie.service.AuditLogService;
 import com.example.voie.service.CustomerService;
 import com.example.voie.service.DraftOrderService;
-import com.example.voie.service.HitlFeedbackService;
 import com.example.voie.utils.TextUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -57,7 +56,6 @@ public class DraftOrderServiceImpl implements DraftOrderService {
     private final ConversationSessionRepository conversationSessionRepository;
     private final CustomerService customerService;
     private final AuditLogService auditLogService;
-    private final HitlFeedbackService hitlFeedbackService;
     private final DraftOrderMapper draftOrderMapper;
 
     @Override
@@ -116,8 +114,6 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             );
         }
 
-        HitlFeedbackService.OrderEditSnapshot beforeSnapshot = hitlFeedbackService.snapshotOrder(order);
-
         applyEditableOrderFields(order, request);
         order.getItems().clear();
         if (request.getEvidenceSpans() != null) {
@@ -126,7 +122,6 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         populateItemsAndValidation(order, request);
 
         DraftOrder saved = draftOrderRepository.save(order);
-        hitlFeedbackService.captureDraftOrderCorrection(beforeSnapshot, saved);
         return draftOrderMapper.toResponse(saved);
     }
 
@@ -235,11 +230,13 @@ public class DraftOrderServiceImpl implements DraftOrderService {
         OrderStatus originalStatus = original.getStatus();
 
         if (originalStatus == OrderStatus.PENDING_REVIEW) {
-            HitlFeedbackService.OrderEditSnapshot beforeSnapshot = hitlFeedbackService.snapshotOrder(original);
+            String previousCustomerName = original.getCustomerName();
+            String previousPhone = original.getPhone();
+            String previousShippingAddress = original.getShippingAddress();
             applyEditableOrderFields(original, request);
-            if (!isNonBlank(original.getCustomerName())) original.setCustomerName(beforeSnapshot.customerName());
-            if (!isNonBlank(original.getPhone())) original.setPhone(beforeSnapshot.phone());
-            if (!isNonBlank(original.getShippingAddress())) original.setShippingAddress(beforeSnapshot.shippingAddress());
+            if (!isNonBlank(original.getCustomerName())) original.setCustomerName(previousCustomerName);
+            if (!isNonBlank(original.getPhone())) original.setPhone(previousPhone);
+            if (!isNonBlank(original.getShippingAddress())) original.setShippingAddress(previousShippingAddress);
             original.setOrderType("EXCHANGE");
             original.getItems().clear();
             if (request.getEvidenceSpans() != null) {
@@ -247,7 +244,6 @@ public class DraftOrderServiceImpl implements DraftOrderService {
             }
             populateItemsAndValidation(original, request);
             DraftOrder saved = draftOrderRepository.save(original);
-            hitlFeedbackService.captureDraftOrderCorrection(beforeSnapshot, saved);
             linkSourceConversation(request.getSourceConversationId(), saved);
             auditLogService.record(
                     "ORDER",

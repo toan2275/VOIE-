@@ -107,7 +107,6 @@ public class SecurityConfig {
                                 "/api/v1/webhooks/facebook",
                                 "/api/v1/samples",
                                 "/api/v1/conversations",
-                                "/api/v1/benchmarks",
                                 "/api/v1/llm/status"
                         ).permitAll()
                         .requestMatchers(HttpMethod.POST,

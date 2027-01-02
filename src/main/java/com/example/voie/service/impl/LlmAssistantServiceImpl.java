@@ -1100,7 +1100,11 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
                                 greet, top.getProductName(), top.getSku(), otherText));
             }
 
-            if ("READY".equals(m3.getOrderStatus()) && missing.isEmpty() && m3.getLineItems() != null && !m3.getLineItems().isEmpty()) {
+            if (("READY".equals(m3.getOrderStatus()) || isAllCoreOrderFieldsFound(m3))
+                    && !Boolean.TRUE.equals(m3.getOutOfStock())
+                    && missing.isEmpty()
+                    && m3.getLineItems() != null
+                    && !m3.getLineItems().isEmpty()) {
                 SuggestQuestionRequest req = SuggestQuestionRequest.builder()
                         .field("ORDER")
                         .status("ALL_FOUND")
@@ -1172,8 +1176,12 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
             // Pick highest-priority missing or ambiguous field for CSKH follow-up
             for (String fKey : List.of("ITEM", "ATTR_COLOR", "ATTR_SIZE", "QTY", "PHONE", "ADDR")) {
                 FieldResultResponse f = m3.getFields().get(fKey);
-                if (f != null && f.getStatus() != FieldStatus.FOUND) {
-                    String q = buildFollowUpQuestionTemplate(fKey, f.getStatus().name(), f.getValue(), customerName,
+                if (f == null || f.getStatus() != FieldStatus.FOUND) {
+                    String statusStr = f != null && f.getStatus() != null
+                            ? f.getStatus().name()
+                            : FieldStatus.MISSING.name();
+                    String val = f != null ? f.getValue() : null;
+                    String q = buildFollowUpQuestionTemplate(fKey, statusStr, val, customerName,
                             !advice.isEmpty() ? advice.get(0).getSku() : null);
                     return new ReplyDraft("FOLLOW_UP", q);
                 }
@@ -1182,6 +1190,19 @@ public class LlmAssistantServiceImpl implements LlmAssistantService {
 
         return new ReplyDraft("GENERAL_SUPPORT",
                 String.format("Dạ chào %s, shop VOIE rất vui được hỗ trợ mình ạ! Mình đang quan tâm mẫu áo nào hay cần em kiểm tra màu/size nào ạ?", greet));
+    }
+
+    private boolean isAllCoreOrderFieldsFound(MultiTurnExtractResponse m3) {
+        if (m3 == null || m3.getFields() == null) {
+            return false;
+        }
+        for (String key : List.of("ITEM", "ATTR_COLOR", "ATTR_SIZE", "QTY", "PHONE", "ADDR")) {
+            FieldResultResponse f = m3.getFields().get(key);
+            if (f == null || f.getStatus() != FieldStatus.FOUND) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private List<String> findInStockProductSuggestions(

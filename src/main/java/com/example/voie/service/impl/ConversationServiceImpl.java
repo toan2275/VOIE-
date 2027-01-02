@@ -860,7 +860,7 @@ public class ConversationServiceImpl implements ConversationService {
         String fallbackUnlistedColor = variantResolver.detectExplicitUnlistedColor(latestCustomerText);
         String fallbackUnlistedSize = variantResolver.detectExplicitUnlistedSize(latestCustomerText);
 
-        boolean anyOutOfStock = Boolean.TRUE.equals(m3Extraction.getOutOfStock());
+        boolean anyOutOfStock = lineItems.isEmpty() && Boolean.TRUE.equals(m3Extraction.getOutOfStock());
         int totalKnown = 0;
         boolean hasPriced = false;
         List<ExtractionWarningResponse> warnings = m3Extraction.getWarnings() != null
@@ -949,7 +949,22 @@ public class ConversationServiceImpl implements ConversationService {
         }
         if (anyOutOfStock && "READY".equals(m3Extraction.getOrderStatus())) {
             m3Extraction.setOrderStatus("NEED_CONFIRM");
+        } else if (!anyOutOfStock && !lineItems.isEmpty() && areAllCoreOrderFieldsFound(fields)) {
+            m3Extraction.setOrderStatus("READY");
         }
+    }
+
+    private boolean areAllCoreOrderFieldsFound(Map<String, FieldResultResponse> fields) {
+        if (fields == null || fields.isEmpty()) {
+            return false;
+        }
+        for (String key : List.of("ITEM", "ATTR_COLOR", "ATTR_SIZE", "QTY", "PHONE", "ADDR")) {
+            FieldResultResponse field = fields.get(key);
+            if (field == null || field.getStatus() != FieldStatus.FOUND) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String extractLatestCustomerText(List<TurnInputRequest> turns) {

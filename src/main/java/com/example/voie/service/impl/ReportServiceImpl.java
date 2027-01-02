@@ -3,7 +3,6 @@ package com.example.voie.service.impl;
 import com.example.voie.entity.Customer;
 import com.example.voie.entity.DraftOrder;
 import com.example.voie.entity.DraftOrderItem;
-import com.example.voie.entity.HitlFeedback;
 import com.example.voie.entity.PostComment;
 import com.example.voie.entity.Product;
 import com.example.voie.entity.ProductVariant;
@@ -27,7 +26,6 @@ import com.example.voie.entity.enums.OrderStatus;
 import com.example.voie.repository.ConversationSessionRepository;
 import com.example.voie.repository.CustomerRepository;
 import com.example.voie.repository.DraftOrderRepository;
-import com.example.voie.repository.HitlFeedbackRepository;
 import com.example.voie.repository.PostCommentRepository;
 import com.example.voie.repository.ProductRepository;
 import com.example.voie.repository.ProductVariantRepository;
@@ -64,7 +62,6 @@ public class ReportServiceImpl implements ReportService {
     private final SalePostRepository salePostRepository;
     private final PostCommentRepository postCommentRepository;
     private final CustomerRepository customerRepository;
-    private final HitlFeedbackRepository hitlFeedbackRepository;
     private final ProductRepository productRepository;
     private final ProductVariantRepository productVariantRepository;
     private final ConversationSessionRepository conversationSessionRepository;
@@ -116,7 +113,6 @@ public class ReportServiceImpl implements ReportService {
                 .count();
 
         List<Customer> customers = customerRepository.findAll();
-        List<HitlFeedback> feedbacks = hitlFeedbackRepository.findAll();
         CatalogLookup catalogLookup = buildCatalogLookup();
 
         return ReportSummaryResponse.builder()
@@ -132,7 +128,7 @@ public class ReportServiceImpl implements ReportService {
                 .totalCommentsProcessed(processedComments)
                 .totalCustomers((long) customers.size())
                 .customerTierBreakdown(buildCustomerTierBreakdown(customers))
-                .fieldErrorBreakdown(buildFieldErrorBreakdown(feedbacks))
+                .fieldErrorBreakdown(Map.of())
                 .dailySeries(buildSummaryDailySeries(allOrders, chartDays))
                 .topProducts(buildSummaryTopProducts(confirmedOrders, catalogLookup))
                 .recentComments(buildSummaryRecentComments(allComments))
@@ -882,28 +878,6 @@ public class ReportServiceImpl implements ReportService {
             breakdown.put(tier, breakdown.getOrDefault(tier, 0L) + 1L);
         }
         return breakdown;
-    }
-
-    private Map<String, Long> buildFieldErrorBreakdown(List<HitlFeedback> feedbacks) {
-        Map<String, Long> counts = new HashMap<>();
-        for (HitlFeedback fb : feedbacks) {
-            String raw = fb.getCorrectedFields();
-            if (raw == null || raw.isBlank()) {
-                continue;
-            }
-            String cleaned = raw.replace("[", "").replace("]", "").replace("\"", "");
-            for (String token : cleaned.split(",")) {
-                String field = token.trim();
-                if (!field.isEmpty()) {
-                    counts.put(field, counts.getOrDefault(field, 0L) + 1L);
-                }
-            }
-        }
-        Map<String, Long> sorted = new LinkedHashMap<>();
-        counts.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
-                .forEach(e -> sorted.put(e.getKey(), e.getValue()));
-        return sorted;
     }
 
     private static final class CatalogLookup {

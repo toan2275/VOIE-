@@ -2,13 +2,15 @@ spring:
   application:
     name: ${SPRING_APPLICATION_NAME:voie}
   config:
-    import: optional:file:.env[.properties]
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:VOIE-/.env[.properties]
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 
   # DataSource Configuration
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:voie_db}?useSSL=false&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:voie_db}?sslMode=${MYSQL_SSL_MODE:DISABLED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
     username: ${MYSQL_USER:voie_user}
     password: ${MYSQL_PASSWORD:voie_password}
     driver-class-name: com.mysql.cj.jdbc.Driver
