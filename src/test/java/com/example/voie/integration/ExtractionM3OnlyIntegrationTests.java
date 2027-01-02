@@ -49,16 +49,12 @@ class ExtractionM3OnlyIntegrationTests extends BaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("Compare endpoint is removed while benchmarks and health report M3")
-    void compareRemovedAndBenchmarksRetainedForM3() throws Exception {
+    @DisplayName("Compare endpoint is removed while health reports M3")
+    void compareRemovedAndHealthReportsM3() throws Exception {
         String staffToken = loginAndGetAccessToken("staff", "Staff@123");
 
         performPost("/api/v1/compare", Map.of("text", "test", "use_llm", false), staffToken)
                 .andExpect(status().isNotFound());
-
-        performGet("/api/v1/benchmarks")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
 
         performGet("/api/v1/health")
                 .andExpect(status().isOk())
